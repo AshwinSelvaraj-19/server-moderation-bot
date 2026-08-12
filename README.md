@@ -10,7 +10,7 @@ A lightweight Discord moderation bot operated entirely through the terminal/CLI.
 - Server operation menu (placeholder for Phase 2)
 - Navigation between server list and server menus
 - Graceful shutdown handling
-
+      
 ## Installation
 
 1. Clone or download this repository
