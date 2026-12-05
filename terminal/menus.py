@@ -171,6 +171,8 @@ class MenuHandler:
             new_state = await self.handle_view_case_input(user_input)
         elif self.current_state == "settings_menu":
             new_state = await self.handle_settings_menu_input(user_input)
+        elif self.current_state == "tickets_menu":
+            new_state = await self.handle_tickets_menu_input(user_input)
         elif self.current_state == "server_info":
             new_state = await self.handle_server_info_input(user_input)
         else:
@@ -234,6 +236,8 @@ class MenuHandler:
             return await self.show_view_case()
         elif self.current_state == "settings_menu":
             return self.show_settings_menu()
+        elif self.current_state == "tickets_menu":
+            return self.show_tickets_menu()
         elif self.current_state == "server_info":
             return self.show_server_info()
         else:
@@ -260,6 +264,7 @@ class MenuHandler:
         print("[14] Tempban User")
         print("[15] Quarantine / Unquarantine")
         print("[16] View Case")
+        print("[17] Open Tickets")
         print()
         print("[B] Back")
         print("[0] Exit\n")
@@ -607,6 +612,9 @@ class MenuHandler:
             elif selection == 16:
                 self.temp_data.clear()
                 return "view_case"
+            elif selection == 17:
+                self.temp_data.clear()
+                return "tickets_menu"
             else:
                 self.renderer.print_error("Invalid selection.")
                 return "moderation_menu"
@@ -1152,12 +1160,23 @@ class MenuHandler:
         if store is None:
             self.renderer.print_error("Warn store is not available (bot not started).")
         else:
+            cfg = self._guild_settings()
+            decay = cfg.get("warn_decay_days", 90) if isinstance(cfg, dict) else 90
+            total = store.count_warnings(self.selected_guild.id,
+                                         int(self.temp_data["user_id"]))
             warns = store.list_warnings(self.selected_guild.id,
-                                        int(self.temp_data["user_id"]))
+                                        int(self.temp_data["user_id"]),
+                                        decay_days=decay)
+            decay_note = (f" (warns decay after {decay} days; "
+                          f"{total - len(warns)} expired hidden)"
+                          if decay and total > len(warns)
+                          else (f" (warns decay after {decay} days)"
+                                if decay else " (warns never decay)"))
             if not warns:
-                print(f"\nNo warnings for user {self.temp_data['user_id']}.")
+                print(f"\nNo active warnings for user {self.temp_data['user_id']}."
+                      f"{decay_note}")
             else:
-                print()
+                print(f"\nActive warnings{decay_note}:")
                 for w in warns:
                     print(f"#{w['case_number']} — {w['reason']} "
                           f"(by <{w['moderator_id']}>, {w['created_at'][:10]})")
@@ -1763,6 +1782,16 @@ class MenuHandler:
         print(f"Logging        : {cfg.get('log', {})}")
         quarantine_id = cfg.get("quarantine_role_id")
         print(f"Quarantine role: {quarantine_id if quarantine_id else 'not created yet'}")
+        decay = cfg.get("warn_decay_days", 90)
+        print(f"Warn decay     : {decay} days" if decay else "Warn decay     : never")
+        print(f"Ghost-ping warn: {'on' if cfg.get('ghost_ping_warn') else 'off'} "
+              f"(window {cfg.get('ghost_ping_window_seconds', 60)}s)")
+        verification = cfg.get("verification", {})
+        if verification.get("verified_role_id"):
+            print(f"Verification   : channel {verification.get('channel_id')} -> "
+                  f"role {verification.get('verified_role_id')}")
+        else:
+            print("Verification   : not set up (run /verify-setup)")
         print()
         print("Per-guild settings override config/automod.json and .env defaults.")
         print()
@@ -1779,3 +1808,37 @@ class MenuHandler:
             return "exit"
         self.renderer.print_info("Press B to go back.")
         return "settings_menu"
+
+    # -- open tickets -----------------------------------------------------
+    def show_tickets_menu(self):
+        self.renderer.clear_screen()
+        self.renderer.print_header()
+        self.renderer.print_section_title("OPEN TICKETS")
+        store = getattr(self.bot, "ticket_store", None)
+        if store is None:
+            self.renderer.print_error("Ticket store is not available (bot not started).")
+        else:
+            tickets = store.list_open_tickets(self.selected_guild.id)
+            if not tickets:
+                print("\nNo open tickets right now.")
+            else:
+                print()
+                for t in tickets:
+                    channel = self.selected_guild.get_channel(t["channel_id"])
+                    where = f"#{channel.name}" if channel else f"(channel {t['channel_id']} gone)"
+                    print(f"#{t['id']} {where} — user {t['user_id']}: "
+                          f"{t['reason'][:60]}")
+        print()
+        print("[B] Back")
+        print("[0] Exit\n")
+        self.renderer.print_prompt()
+        return "tickets_menu"
+
+    async def handle_tickets_menu_input(self, user_input):
+        if user_input.lower() == 'b':
+            self.temp_data.clear()
+            return "moderation_menu"
+        if user_input == '0':
+            return "exit"
+        self.renderer.print_info("Press B to go back.")
+        return "tickets_menu"
