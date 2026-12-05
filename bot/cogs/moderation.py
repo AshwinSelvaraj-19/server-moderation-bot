@@ -25,6 +25,33 @@ async def _deny(interaction, reason: str):
         embed=embeds.error("Cannot do that", reason), ephemeral=True)
 
 
+def validate_nuke_confirm(confirm) -> bool:
+    """Only the literal word "yes" (any case, surrounding spaces ok) nukes."""
+    return isinstance(confirm, str) and confirm.strip().lower() == "yes"
+
+
+def clone_channel_kwargs(channel) -> dict:
+    """Kwargs to recreate ``channel`` identically (duck-typed channel).
+
+    Used by /nuke: the new channel is created first, then the old one
+    is deleted, so a failure never leaves the server without the channel.
+    """
+    overwrites = {}
+    for target, overwrite in getattr(channel, "overwrites", {}).items():
+        overwrites[target] = overwrite
+    return {
+        "name": channel.name,
+        "topic": getattr(channel, "topic", None),
+        "category": getattr(channel, "category", None),
+        "position": getattr(channel, "position", 0),
+        "slowmode_delay": getattr(channel, "slowmode_delay", 0),
+        "nsfw": bool(getattr(channel, "nsfw", False)),
+        "overwrites": overwrites,
+        "default_auto_archive_duration": getattr(
+            channel, "default_auto_archive_duration", None),
+    }
+
+
 class ModerationCog(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
@@ -173,6 +200,13 @@ class ModerationCog(commands.Cog):
         from bot.warns import DEFAULT_LADDER
         return DEFAULT_LADDER
 
+    def _decay_days(self, guild_id: int) -> int:
+        """Warn decay for this guild (0 = warns never decay)."""
+        store = getattr(self.bot, "guild_settings", None)
+        if store is not None:
+            return store.warn_decay_days(guild_id)
+        return 90
+
     @app_commands.command(name="warn", description="Warn a member (strike escalation ladder applies)")
     @app_commands.describe(member="Member to warn", reason="Why they are being warned")
     @app_commands.checks.has_permissions(moderate_members=True)
@@ -187,9 +221,11 @@ class ModerationCog(commands.Cog):
             return
         await interaction.response.defer(ephemeral=True)
         ladder = self._ladder(interaction.guild.id)
+        decay = self._decay_days(interaction.guild.id)
         warn = self.bot.warn_store.add_warn(interaction.guild.id, member.id,
                                             interaction.user.id, reason)
-        total = self.bot.warn_store.count_warnings(interaction.guild.id, member.id)
+        total = self.bot.warn_store.count_warnings(
+            interaction.guild.id, member.id, decay_days=decay)
         case = await log_action(self.bot, interaction.guild, "Warn", member.id,
                                 member, interaction.user, reason,
                                 extra=f"Warn #{warn['case_number']} — total strikes: {total}")
@@ -212,7 +248,9 @@ class ModerationCog(commands.Cog):
     @app_commands.checks.has_permissions(moderate_members=True)
     async def escalation(self, interaction: discord.Interaction, member: discord.Member):
         ladder = self._ladder(interaction.guild.id)
-        total = self.bot.warn_store.count_warnings(interaction.guild.id, member.id)
+        decay = self._decay_days(interaction.guild.id)
+        total = self.bot.warn_store.count_warnings(
+            interaction.guild.id, member.id, decay_days=decay)
         lines = [f"**Strikes:** {total}"]
         for step in sorted(ladder, key=lambda s: s["strikes"]):
             marker = "➡️ " if step["strikes"] == total + 1 else "   "
@@ -230,10 +268,16 @@ class ModerationCog(commands.Cog):
     @app_commands.describe(member="Member whose warnings to show")
     @app_commands.checks.has_permissions(moderate_members=True)
     async def warnings(self, interaction: discord.Interaction, member: discord.Member):
-        warns = self.bot.warn_store.list_warnings(interaction.guild.id, member.id)
+        decay = self._decay_days(interaction.guild.id)
+        warns = self.bot.warn_store.list_warnings(
+            interaction.guild.id, member.id, decay_days=decay)
         if not warns:
+            note = (f" (warns decay after {decay} days)"
+                    if decay else " (warns never decay)")
             await interaction.response.send_message(
-                embed=embeds.info("Warnings", f"{member.mention} has no warnings."), ephemeral=True)
+                embed=embeds.info("Warnings",
+                                  f"{member.mention} has no active warnings{note}."),
+                ephemeral=True)
             return
         lines = [f"**#{w['case_number']}** — {w['reason']} "
                  f"(<@{w['moderator_id']}>, {w['created_at'][:10]})" for w in warns]
@@ -255,27 +299,6 @@ class ModerationCog(commands.Cog):
             ephemeral=True)
 
     # -- channel moderation ---------------------------------------------------
-    @app_commands.command(name="purge", description="Bulk-delete recent messages (1-100)")
-    @app_commands.describe(amount="How many messages to delete (1-100)")
-    @app_commands.checks.has_permissions(manage_messages=True)
-    async def purge(self, interaction: discord.Interaction, amount: int = 10):
-        if amount < 1 or amount > 100:
-            await _deny(interaction, "Amount must be between 1 and 100.")
-            return
-        await interaction.response.defer(ephemeral=True)
-        try:
-            deleted = await interaction.channel.purge(limit=amount)
-        except discord.Forbidden:
-            await interaction.followup.send(embed=embeds.error(
-                "Purge failed", "I don't have Manage Messages permission here."), ephemeral=True)
-            return
-        await log_action(self.bot, interaction.guild, "Purge", interaction.user.id,
-                         interaction.user, interaction.user,
-                         f"Purged {len(deleted)} messages in #{interaction.channel.name}")
-        await interaction.followup.send(
-            embed=embeds.success("Purge complete", f"Deleted {len(deleted)} message(s)."),
-            ephemeral=True)
-
     @app_commands.command(name="slowmode", description="Set slowmode delay on this channel (0 to turn off)")
     @app_commands.describe(seconds="Delay in seconds (0-21600)")
     @app_commands.checks.has_permissions(manage_channels=True)
@@ -385,6 +408,164 @@ class ModerationCog(commands.Cog):
         await interaction.followup.send(
             embed=embeds.success("Role updated",
                                  f"Role {role.mention} {verb} {member.mention}."),
+            ephemeral=True)
+
+    # -- voice moderation -----------------------------------------------------
+    async def _voice_guard(self, interaction, member, action: str,
+                           permission: str) -> bool:
+        """Hierarchy/permission check + the member must be in a voice channel."""
+        if not await self._guard(interaction, member, action, permission):
+            return False
+        if getattr(member, "voice", None) is None:
+            await _deny(interaction, f"{member.mention} is not in a voice channel.")
+            return False
+        return True
+
+    async def _voice_edit(self, interaction, member, action: str, label: str,
+                          **kwargs):
+        """Apply one voice edit (mute/deafen/move) and log it as a case."""
+        await interaction.response.defer(ephemeral=True)
+        try:
+            await member.edit(reason=f"{interaction.user}: {label}", **kwargs)
+        except discord.Forbidden:
+            await interaction.followup.send(embed=embeds.error(
+                f"{label} failed", "I don't have permission to do that."),
+                ephemeral=True)
+            return
+        case = await log_action(self.bot, interaction.guild, action, member.id,
+                                member, interaction.user, label)
+        await interaction.followup.send(
+            embed=embeds.mod_action(action, member, interaction.user, label,
+                                    case_number=case["case_number"]),
+            ephemeral=True)
+
+    @app_commands.command(name="vmute", description="Server-mute a member in voice")
+    @app_commands.describe(member="Member to server-mute")
+    @app_commands.checks.has_permissions(mute_members=True)
+    async def vmute(self, interaction: discord.Interaction, member: discord.Member):
+        if not await self._voice_guard(interaction, member, "vmute", "mute_members"):
+            return
+        await self._voice_edit(interaction, member, "Voice mute",
+                               "Server-muted in voice", mute=True)
+
+    @app_commands.command(name="vunmute", description="Server-unmute a member in voice")
+    @app_commands.describe(member="Member to server-unmute")
+    @app_commands.checks.has_permissions(mute_members=True)
+    async def vunmute(self, interaction: discord.Interaction, member: discord.Member):
+        if not await self._voice_guard(interaction, member, "vunmute", "mute_members"):
+            return
+        await self._voice_edit(interaction, member, "Voice unmute",
+                               "Server-unmuted in voice", mute=False)
+
+    @app_commands.command(name="vdeafen", description="Server-deafen a member in voice")
+    @app_commands.describe(member="Member to server-deafen")
+    @app_commands.checks.has_permissions(mute_members=True)
+    async def vdeafen(self, interaction: discord.Interaction, member: discord.Member):
+        if not await self._voice_guard(interaction, member, "vdeafen", "mute_members"):
+            return
+        await self._voice_edit(interaction, member, "Voice deafen",
+                               "Server-deafened in voice", deafen=True)
+
+    @app_commands.command(name="vundeafen", description="Server-undeafen a member in voice")
+    @app_commands.describe(member="Member to server-undeafen")
+    @app_commands.checks.has_permissions(mute_members=True)
+    async def vundeafen(self, interaction: discord.Interaction, member: discord.Member):
+        if not await self._voice_guard(interaction, member, "vundeafen", "mute_members"):
+            return
+        await self._voice_edit(interaction, member, "Voice undeafen",
+                               "Server-undeafened in voice", deafen=False)
+
+    @app_commands.command(name="disconnect", description="Disconnect a member from voice")
+    @app_commands.describe(member="Member to disconnect from voice")
+    @app_commands.checks.has_permissions(move_members=True)
+    async def disconnect(self, interaction: discord.Interaction,
+                         member: discord.Member):
+        if not await self._voice_guard(interaction, member, "disconnect",
+                                       "move_members"):
+            return
+        await interaction.response.defer(ephemeral=True)
+        try:
+            await member.move_to(None, reason=f"Disconnected by {interaction.user}")
+        except discord.Forbidden:
+            await interaction.followup.send(embed=embeds.error(
+                "Disconnect failed", "I don't have permission to do that."),
+                ephemeral=True)
+            return
+        case = await log_action(self.bot, interaction.guild, "Voice disconnect",
+                                member.id, member, interaction.user,
+                                "Disconnected from voice")
+        await interaction.followup.send(
+            embed=embeds.mod_action("Voice disconnect", member,
+                                    interaction.user, "Disconnected from voice",
+                                    case_number=case["case_number"]),
+            ephemeral=True)
+
+    @app_commands.command(name="move", description="Move a member to another voice channel")
+    @app_commands.describe(member="Member to move",
+                           channel="Voice channel to move them to")
+    @app_commands.checks.has_permissions(move_members=True)
+    async def move(self, interaction: discord.Interaction, member: discord.Member,
+                   channel: discord.VoiceChannel):
+        if not await self._voice_guard(interaction, member, "move", "move_members"):
+            return
+        await interaction.response.defer(ephemeral=True)
+        try:
+            await member.move_to(channel, reason=f"Moved by {interaction.user}")
+        except discord.Forbidden:
+            await interaction.followup.send(embed=embeds.error(
+                "Move failed", "I don't have permission to do that."),
+                ephemeral=True)
+            return
+        case = await log_action(self.bot, interaction.guild, "Voice move",
+                                member.id, member, interaction.user,
+                                f"Moved to #{channel.name}")
+        await interaction.followup.send(
+            embed=embeds.mod_action("Voice move", member, interaction.user,
+                                    f"Moved to {channel.mention}",
+                                    case_number=case["case_number"]),
+            ephemeral=True)
+
+    # -- channel nuke ---------------------------------------------------------
+    @app_commands.command(name="nuke", description="Delete this channel and recreate it identically (confirm: yes)")
+    @app_commands.describe(confirm="Type exactly: yes")
+    @app_commands.checks.has_permissions(manage_channels=True)
+    async def nuke(self, interaction: discord.Interaction, confirm: str):
+        if not validate_nuke_confirm(confirm):
+            await _deny(interaction,
+                        "This deletes the channel. To confirm, run the command "
+                        "again with `confirm: yes`.")
+            return
+        channel = interaction.channel
+        await interaction.response.defer(ephemeral=True)
+        kwargs = clone_channel_kwargs(channel)
+        try:
+            new_channel = await interaction.guild.create_text_channel(**kwargs)
+        except discord.Forbidden:
+            await interaction.followup.send(embed=embeds.error(
+                "Nuke failed", "I don't have permission to create channels here."),
+                ephemeral=True)
+            return
+        await log_action(self.bot, interaction.guild, "Channel nuke",
+                         interaction.user.id, interaction.user, interaction.user,
+                         f"Nuked #{channel.name} — recreated as {new_channel.mention}")
+        try:
+            await channel.delete(reason=f"Nuked by {interaction.user}")
+        except discord.Forbidden:
+            await interaction.followup.send(
+                embed=embeds.error(
+                    "Nuke half-done",
+                    f"I created {new_channel.mention} but I don't have "
+                    "permission to delete the old channel — please delete it "
+                    "manually."),
+                ephemeral=True)
+            return
+        await new_channel.send(embed=embeds.info(
+            "💥 Channel nuked",
+            f"This channel was recreated by {interaction.user.mention}. "
+            "Previous messages are gone."))
+        await interaction.followup.send(
+            embed=embeds.success("Channel nuked",
+                                 f"Recreated as {new_channel.mention}."),
             ephemeral=True)
 
     # -- tempban / softban / quarantine --------------------------------------

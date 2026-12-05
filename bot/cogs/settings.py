@@ -35,9 +35,22 @@ class SettingsCog(commands.Cog):
             f"{event} {'✅' if on else '❌'}" for event, on in log.items())
         quarantine_id = cfg.get("quarantine_role_id")
         quarantine = f"<@&{quarantine_id}>" if quarantine_id else "not created yet"
+        decay = cfg.get("warn_decay_days", 90)
+        decay_text = (f"{decay} days" if decay else "never (warns never decay)")
+        ghost_warn = "✅ on" if cfg.get("ghost_ping_warn") else "❌ off"
+        ghost_window = cfg.get("ghost_ping_window_seconds", 60)
+        verification = cfg.get("verification", {})
+        if verification.get("verified_role_id"):
+            verify_text = (f"<#{verification.get('channel_id')}> → "
+                           f"<@&{verification.get('verified_role_id')}>")
+        else:
+            verify_text = "not set up (run /verify-setup)"
         lines = [
             f"**Modlog channel:** {modlog}",
             f"**Warn limit (legacy fallback):** {warn_limit_text}",
+            f"**Warn decay:** {decay_text}",
+            f"**Ghost-ping warn:** {ghost_warn} (window {ghost_window}s)",
+            f"**Verification:** {verify_text}",
             f"**Escalation ladder:**\n{ladder_lines}",
             f"**Anti-nuke:** {'✅ enabled' if antinuke.get('enabled') else '❌ disabled'} "
             f"({threshold_text} in {antinuke.get('window_seconds', 30)}s)",

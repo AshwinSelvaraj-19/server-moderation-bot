@@ -69,9 +69,11 @@ class AutoModCog(commands.Cog):
             warn = self.bot.warn_store.add_warn(
                 message.guild.id, message.author.id, self.bot.user.id,
                 f"AutoMod: {detail}")
-            total = self.bot.warn_store.count_warnings(message.guild.id,
-                                                       message.author.id)
             store = getattr(self.bot, "guild_settings", None)
+            decay = (store.warn_decay_days(message.guild.id)
+                     if store is not None else 90)
+            total = self.bot.warn_store.count_warnings(
+                message.guild.id, message.author.id, decay_days=decay)
             ladder = (store.get_escalation_ladder(message.guild.id)
                       if store is not None else None)
             escalation = await apply_escalation(
