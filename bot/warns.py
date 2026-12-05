@@ -98,6 +98,24 @@ async def apply_escalation(bot, guild, member, strikes: int, ladder=None,
     return f"⚠️ Escalation applied: {describe_step(step)}."
 
 
+def is_warn_expired(created_at: str, decay_days: int,
+                    now: datetime | None = None) -> bool:
+    """True if a warn created at ``created_at`` (ISO timestamp) is older
+    than ``decay_days``. ``decay_days <= 0`` means warns never expire."""
+    if not decay_days or decay_days <= 0:
+        return False
+    try:
+        created = datetime.fromisoformat(created_at)
+    except (TypeError, ValueError):
+        return False
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    return (now - created) > timedelta(days=decay_days)
+
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS warns (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -149,21 +167,65 @@ class WarnStore:
         ).fetchone()
         return dict(row) if row else None
 
-    def list_warnings(self, guild_id: int, user_id: int) -> list:
-        """All warns for a user in a guild, oldest first."""
+    def list_warnings(self, guild_id: int, user_id: int,
+                      decay_days: int = 0,
+                      now: datetime | None = None) -> list:
+        """All warns for a user in a guild, oldest first.
+
+        With ``decay_days > 0``, warns older than that many days are
+        hidden (they have decayed). ``decay_days=0`` (default) never
+        hides anything, preserving the pre-decay behaviour.
+        """
         rows = self.conn.execute(
             "SELECT * FROM warns WHERE guild_id = ? AND user_id = ? "
             "ORDER BY case_number ASC",
             (guild_id, user_id),
         ).fetchall()
-        return [dict(r) for r in rows]
+        warns = [dict(r) for r in rows]
+        if decay_days and decay_days > 0:
+            warns = [w for w in warns
+                     if not is_warn_expired(w["created_at"], decay_days, now)]
+        return warns
 
-    def count_warnings(self, guild_id: int, user_id: int) -> int:
+    def count_warnings(self, guild_id: int, user_id: int,
+                       decay_days: int = 0,
+                       now: datetime | None = None) -> int:
+        """Active (non-decayed) warn count for a user."""
+        if decay_days and decay_days > 0:
+            return len(self.list_warnings(guild_id, user_id, decay_days, now))
         row = self.conn.execute(
             "SELECT COUNT(*) AS n FROM warns WHERE guild_id = ? AND user_id = ?",
             (guild_id, user_id),
         ).fetchone()
         return row["n"]
+
+    def expired_warnings(self, guild_id: int, decay_days: int,
+                         now: datetime | None = None) -> list:
+        """Warns in a guild that have decayed (for display / sweeping)."""
+        rows = self.conn.execute(
+            "SELECT * FROM warns WHERE guild_id = ? ORDER BY case_number ASC",
+            (guild_id,),
+        ).fetchall()
+        return [dict(r) for r in rows
+                if is_warn_expired(r["created_at"], decay_days, now)]
+
+    def sweep_expired(self, guild_id: int, decay_days: int,
+                      now: datetime | None = None) -> int:
+        """Permanently delete decayed warns for a guild.
+
+        Returns how many were removed. ``decay_days <= 0`` removes nothing.
+        """
+        if not decay_days or decay_days <= 0:
+            return 0
+        expired = self.expired_warnings(guild_id, decay_days, now)
+        if not expired:
+            return 0
+        ids = [w["id"] for w in expired]
+        placeholders = ",".join("?" for _ in ids)
+        cur = self.conn.execute(
+            f"DELETE FROM warns WHERE id IN ({placeholders})", ids)
+        self.conn.commit()
+        return cur.rowcount
 
     def clear_warnings(self, guild_id: int, user_id: int) -> int:
         """Delete all warns for a user; returns how many were removed."""

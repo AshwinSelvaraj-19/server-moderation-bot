@@ -33,6 +33,14 @@ DEFAULT_LOG = {
     "member_join": True,
     "member_remove": True,
     "nick_change": True,
+    "ghost_ping": True,
+}
+
+DEFAULT_VERIFICATION = {
+    "channel_id": None,
+    "verified_role_id": None,
+    "unverified_role_id": None,
+    "message_id": None,
 }
 
 DEFAULT_SETTINGS = {
@@ -43,6 +51,10 @@ DEFAULT_SETTINGS = {
     "log": copy.deepcopy(DEFAULT_LOG),
     "quarantine_role_id": None,
     "automod": {},  # per-guild AutoMod rule overrides (deep-merged)
+    "warn_decay_days": 90,  # warns older than this stop counting (0 = never)
+    "ghost_ping_warn": False,  # also warn members who ghost-ping
+    "ghost_ping_window_seconds": 60,  # delete within this long counts as ghost-ping
+    "verification": copy.deepcopy(DEFAULT_VERIFICATION),
 }
 
 SCHEMA = """
@@ -145,6 +157,30 @@ class GuildSettingsStore:
 
     def automod_overrides(self, guild_id: int) -> dict:
         return self.get_settings(guild_id).get("automod", {}) or {}
+
+    def warn_decay_days(self, guild_id: int) -> int:
+        """Days after which a warn stops counting (0 = never decays)."""
+        value = self.get_settings(guild_id).get("warn_decay_days", 90)
+        try:
+            days = int(value)
+        except (TypeError, ValueError):
+            return 90
+        return max(0, days)
+
+    def ghost_ping_warn(self, guild_id: int) -> bool:
+        return bool(self.get_settings(guild_id).get("ghost_ping_warn", False))
+
+    def ghost_ping_window_seconds(self, guild_id: int) -> int:
+        try:
+            return max(5, int(self.get_settings(guild_id).get(
+                "ghost_ping_window_seconds", 60)))
+        except (TypeError, ValueError):
+            return 60
+
+    def verification_config(self, guild_id: int) -> dict:
+        """Verification setup for a guild (channel/role/message ids)."""
+        return self.get_settings(guild_id).get(
+            "verification", copy.deepcopy(DEFAULT_VERIFICATION))
 
 
 def resolve_modlog_channel_id(bot, guild_id: int):
