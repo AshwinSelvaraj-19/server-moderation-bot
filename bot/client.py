@@ -15,6 +15,9 @@ import logging
 from config.settings import settings
 from bot.cases import CaseStore
 from bot.guild_settings import GuildSettingsStore
+from bot.invites import InviteStore
+from bot.reaction_roles import ReactionRoleStore
+from bot.tickets import TicketStore
 from bot.timers import TimerStore
 from bot.warns import WarnStore
 
@@ -41,8 +44,12 @@ class HeavenModerationBot(commands.Bot):
         self.case_store = CaseStore(self.settings.db_path)
         self.timer_store = TimerStore(self.settings.db_path)
         self.guild_settings = GuildSettingsStore(self.settings.db_path)
+        self.ticket_store = TicketStore(self.settings.db_path)
+        self.invite_store = InviteStore(self.settings.db_path)
+        self.reaction_role_store = ReactionRoleStore(self.settings.db_path)
         self._timer_task = None
         self._timers_processed_on_ready = False
+        self._last_decay_sweep = 0.0
 
     def _setup_logger(self):
         logger = logging.getLogger('HeavenModeration')
@@ -63,6 +70,12 @@ class HeavenModerationBot(commands.Bot):
         from bot.cogs.antinuke_cog import AntiNukeCog
         from bot.cogs.logging import LoggingCog
         from bot.cogs.settings import SettingsCog
+        from bot.cogs.verification import VerificationCog, VerifyView
+        from bot.cogs.tickets import TicketCog
+        from bot.cogs.invites import InviteCog
+        from bot.cogs.reaction_roles import ReactionRoleCog
+        from bot.cogs.purge import PurgeCog
+        from bot.cogs.backup_cog import BackupCog
 
         await self.add_cog(ModerationCog(self))
         await self.add_cog(AutoModCog(self))
@@ -71,6 +84,14 @@ class HeavenModerationBot(commands.Bot):
         await self.add_cog(AntiNukeCog(self))
         await self.add_cog(LoggingCog(self))
         await self.add_cog(SettingsCog(self))
+        await self.add_cog(VerificationCog(self))
+        await self.add_cog(TicketCog(self))
+        await self.add_cog(InviteCog(self))
+        await self.add_cog(ReactionRoleCog(self))
+        await self.add_cog(PurgeCog(self))
+        await self.add_cog(BackupCog(self))
+        # Persistent Verify button — survives restarts.
+        self.add_view(VerifyView(self))
 
         # Background task: fire due timed actions (tempban expiries, ...).
         self._timer_task = asyncio.create_task(self._timer_loop())
@@ -85,13 +106,35 @@ class HeavenModerationBot(commands.Bot):
             self.logger.info("Slash commands synced globally")
 
     async def _timer_loop(self):
-        """Every 60s, fire any timed actions whose expiry has passed."""
+        """Every 60s: fire due timed actions; once a day, sweep decayed warns."""
         try:
             while True:
                 await asyncio.sleep(60)
                 await self.process_due_timers()
+                await self.sweep_warn_decay()
         except asyncio.CancelledError:
             pass
+
+    async def sweep_warn_decay(self, now: float | None = None):
+        """Delete warns that decayed, once per day per guild.
+
+        Safe to call often — it only sweeps when 24h have passed since
+        the last sweep. Returns the total number removed this call.
+        """
+        now = time.time() if now is None else now
+        if now - self._last_decay_sweep < 86400:
+            return 0
+        self._last_decay_sweep = now
+        removed_total = 0
+        for guild in self.get_guilds():
+            days = self.guild_settings.warn_decay_days(guild.id)
+            if days and days > 0:
+                removed = self.warn_store.sweep_expired(guild.id, days)
+                if removed:
+                    removed_total += removed
+                    self.logger.info(
+                        f"Swept {removed} decayed warn(s) in {guild.name}")
+        return removed_total
 
     async def process_due_timers(self, now: float | None = None):
         """Fire all due timers. Safe to call on startup — this is what
