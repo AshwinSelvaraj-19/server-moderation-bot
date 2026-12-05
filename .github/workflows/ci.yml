@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python ${{ python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ python-version }}
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
+      - name: Compile check
+        run: python -m py_compile main.py bot/*.py bot/cogs/*.py config/*.py operations/*.py terminal/*.py tests/*.py test_menu_states.py test_phase2.py
+      - name: Run tests
+        run: python -m pytest -q
+      - name: Config smoke test (no token)
+        run: |
+          if python main.py --check-config; then echo "check-config should have failed without a token"; exit 1; fi
+          echo "check-config correctly fails without a token"
