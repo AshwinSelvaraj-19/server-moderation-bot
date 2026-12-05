@@ -21,7 +21,9 @@ async def log_action(bot, guild, action: str, user_id: int, target,
         moderator_id=getattr(moderator, "id", None),
         reason=reason, extra=extra,
     )
-    channel_id = getattr(getattr(bot, "settings", None), "modlog_channel_id", None)
+    # Per-guild modlog channel (guild settings) wins over the env default.
+    from bot.guild_settings import resolve_modlog_channel_id
+    channel_id = resolve_modlog_channel_id(bot, guild.id)
     if channel_id:
         try:
             channel = guild.get_channel(channel_id) or await bot.fetch_channel(channel_id)

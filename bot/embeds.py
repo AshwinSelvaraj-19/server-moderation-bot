@@ -5,12 +5,12 @@ COLOR_SUCCESS = discord.Color.green()
 COLOR_ERROR = discord.Color.red()
 COLOR_WARN = discord.Color.orange()
 COLOR_INFO = discord.Color.blurple()
-COLOR_MOD = discord.Color.from_rgb(255, 170, 0)  # PhoenixGuard amber
+COLOR_MOD = discord.Color.from_rgb(255, 170, 0)  # Heaven Moderation System amber
 
 
 def _base(title: str, description: str, color) -> discord.Embed:
     embed = discord.Embed(title=title, description=description, color=color)
-    embed.set_footer(text="PhoenixGuard • Free open-source moderation bot")
+    embed.set_footer(text="Heaven Moderation System • Free open-source moderation bot")
     return embed
 
 
@@ -35,7 +35,7 @@ def mod_action(action: str, target, moderator, reason: str,
     embed.add_field(name="Reason", value=reason or "No reason given", inline=False)
     if case_number is not None:
         embed.add_field(name="Case", value=f"#{case_number}", inline=True)
-    embed.set_footer(text="PhoenixGuard • Free open-source moderation bot")
+    embed.set_footer(text="Heaven Moderation System • Free open-source moderation bot")
     return embed
 
 
@@ -57,7 +57,7 @@ def user_info_embed(member) -> discord.Embed:
     top = getattr(member, "top_role", None)
     if top:
         embed.add_field(name="Top role", value=str(top), inline=True)
-    embed.set_footer(text="PhoenixGuard • Free open-source moderation bot")
+    embed.set_footer(text="Heaven Moderation System • Free open-source moderation bot")
     return embed
 
 
@@ -74,5 +74,5 @@ def server_info_embed(guild) -> discord.Embed:
     created = getattr(guild, "created_at", None)
     if created:
         embed.add_field(name="Created", value=created.strftime("%Y-%m-%d %H:%M UTC"), inline=True)
-    embed.set_footer(text="PhoenixGuard • Free open-source moderation bot")
+    embed.set_footer(text="Heaven Moderation System • Free open-source moderation bot")
     return embed

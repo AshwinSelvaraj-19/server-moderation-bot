@@ -1,20 +1,22 @@
 """AutoMod + raid-protection cog.
 
 Wires the pure detectors in ``bot/automod.py`` and ``bot/raid.py`` to
-real Discord events. Actions come from ``config/automod.json``:
-``delete`` removes the message, ``warn`` also records a warn
-(auto-timeout at the warn limit).
+real Discord events. Rules come from ``config/automod.json``, with
+per-guild overrides from the guild settings store layered on top.
+``delete`` removes the message, ``warn`` also records a warn — and a
+warn now runs the strike escalation ladder (``bot/warns.py``).
 """
 import time
-from datetime import timedelta
 
 import discord
 from discord import app_commands
 from discord.ext import commands
 
 from bot import automod, embeds
+from bot.guild_settings import effective_automod_config
 from bot.modlog import log_action
 from bot.raid import RaidTracker, is_new_account, is_raid_suspect
+from bot.warns import apply_escalation
 
 
 class AutoModCog(commands.Cog):
@@ -24,21 +26,32 @@ class AutoModCog(commands.Cog):
         spam_cfg = self.config.get("spam", {})
         self.spam = automod.SpamTracker(spam_cfg.get("messages", 5),
                                         spam_cfg.get("window_seconds", 5))
+        dup_cfg = self.config.get("duplicate", {})
+        self.duplicate = automod.DuplicateTracker(
+            dup_cfg.get("repeat", 3), dup_cfg.get("window_seconds", 10))
         raid_cfg = self.config.get("raid", {})
         self.raid = RaidTracker(raid_cfg.get("join_threshold", 5),
                                 raid_cfg.get("window_seconds", 30))
         self._raid_alerted = False
+
+    def _effective_config(self, guild_id: int) -> dict:
+        """File config + this guild's stored AutoMod overrides."""
+        store = getattr(self.bot, "guild_settings", None)
+        overrides = store.automod_overrides(guild_id) if store is not None else {}
+        return effective_automod_config(self.config, overrides)
 
     # -- message scanning -----------------------------------------------------
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
         if message.author.bot or message.guild is None:
             return
-        if not self.config.get("enabled", True):
+        config = self._effective_config(message.guild.id)
+        if not config.get("enabled", True):
             return
         violations = automod.check_message(
-            message.content, self.config, spam_tracker=self.spam,
-            user_id=message.author.id, timestamp=time.time())
+            message.content, config, spam_tracker=self.spam,
+            user_id=message.author.id, timestamp=time.time(),
+            duplicate_tracker=self.duplicate)
         if not violations:
             return
         await self._handle_violations(message, violations)
@@ -58,14 +71,13 @@ class AutoModCog(commands.Cog):
                 f"AutoMod: {detail}")
             total = self.bot.warn_store.count_warnings(message.guild.id,
                                                        message.author.id)
-            if total >= self.bot.settings.warn_limit:
-                try:
-                    await message.author.timeout(
-                        timedelta(minutes=60),
-                        reason="AutoMod: reached warn limit")
-                    detail += f" — auto-timeout (warn {total}/{self.bot.settings.warn_limit})"
-                except discord.Forbidden:
-                    pass
+            store = getattr(self.bot, "guild_settings", None)
+            ladder = (store.get_escalation_ladder(message.guild.id)
+                      if store is not None else None)
+            escalation = await apply_escalation(
+                self.bot, message.guild, message.author, total, ladder,
+                actor=self.bot.user)
+            detail += f" — strike {total}: {escalation}"
         await log_action(self.bot, message.guild, "AutoMod", message.author.id,
                          message.author, self.bot.user,
                          f"Triggered: {detail}")
@@ -103,7 +115,14 @@ class AutoModCog(commands.Cog):
     @app_commands.command(name="automod", description="Show the current AutoMod + raid protection status")
     @app_commands.checks.has_permissions(manage_guild=True)
     async def automod_status(self, interaction: discord.Interaction):
-        cfg = self.config
+        cfg = self._effective_config(interaction.guild.id)
+        store = getattr(self.bot, "guild_settings", None)
+        ladder = (store.get_escalation_ladder(interaction.guild.id)
+                  if store is not None else None)
+        from bot.warns import describe_step
+        ladder_text = ", ".join(
+            f"{s['strikes']}→{describe_step(s)}"
+            for s in sorted(ladder or [], key=lambda s: s["strikes"]))
         lines = [
             f"**Enabled:** {'✅' if cfg.get('enabled') else '❌'}",
             f"**Spam:** {cfg['spam']['messages']} msgs / {cfg['spam']['window_seconds']}s → {cfg['spam']['action']}",
@@ -112,11 +131,16 @@ class AutoModCog(commands.Cog):
             f"**Caps:** {'✅' if cfg['caps']['enabled'] else '❌'} (≥{cfg['caps']['min_length']} chars, {int(cfg['caps']['ratio']*100)}% caps)",
             f"**Mass mention:** {'✅' if cfg['mass_mention']['enabled'] else '❌'} (>{cfg['mass_mention']['max_mentions']}) → {cfg['mass_mention']['action']}",
             f"**Link filter:** {'✅' if cfg['link_filter']['enabled'] else '❌'} → {cfg['link_filter']['action']}",
+            f"**Scam domains:** {'✅' if cfg['scam_domains']['enabled'] else '❌'} ({len(cfg['scam_domains']['domains'])} domains) → {cfg['scam_domains']['action']}",
+            f"**URL shorteners:** {'✅' if cfg['url_shorteners']['enabled'] else '❌'} → {cfg['url_shorteners']['action']}",
+            f"**Zalgo:** {'✅' if cfg['zalgo']['enabled'] else '❌'} → {cfg['zalgo']['action']}",
+            f"**Emoji spam:** {'✅' if cfg['emoji_spam']['enabled'] else '❌'} → {cfg['emoji_spam']['action']}",
+            f"**Duplicate messages:** {'✅' if cfg['duplicate']['enabled'] else '❌'} ({cfg['duplicate']['repeat']}x in {cfg['duplicate']['window_seconds']}s) → {cfg['duplicate']['action']}",
             f"**Raid protection:** {'✅' if cfg['raid']['enabled'] else '❌'} "
             f"({cfg['raid']['join_threshold']} joins / {cfg['raid']['window_seconds']}s, "
             f"min account age {cfg['raid']['min_account_age_days']}d, "
             f"auto-lockdown {'on' if cfg['raid']['auto_lockdown'] else 'off'})",
-            f"**Warn limit:** {self.bot.settings.warn_limit} warns → 60-min auto-timeout",
+            f"**Strike ladder:** {ladder_text}",
         ]
         await interaction.response.send_message(
             embed=embeds.info("🛡️ AutoMod status",

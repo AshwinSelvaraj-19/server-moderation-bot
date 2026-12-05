@@ -80,6 +80,26 @@ class CaseStore:
         ).fetchall()
         return [dict(r) for r in rows]
 
+    def get_case(self, guild_id: int, case_number: int):
+        """One case by its per-guild case number, or None."""
+        row = self.conn.execute(
+            "SELECT * FROM cases WHERE guild_id = ? AND case_number = ?",
+            (guild_id, case_number),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def update_reason(self, guild_id: int, case_number: int,
+                      new_reason: str):
+        """Change a case's stored reason; returns the updated case or None."""
+        cur = self.conn.execute(
+            "UPDATE cases SET reason = ? WHERE guild_id = ? AND case_number = ?",
+            (new_reason, guild_id, case_number),
+        )
+        self.conn.commit()
+        if cur.rowcount == 0:
+            return None
+        return self.get_case(guild_id, case_number)
+
     def count_cases(self, guild_id: int) -> int:
         row = self.conn.execute(
             "SELECT COUNT(*) AS n FROM cases WHERE guild_id = ?", (guild_id,)

@@ -5,6 +5,7 @@ Every command reuses the permission + hierarchy checks from
 replies with an embed, and writes a case to the modlog
 (SQLite + modlog channel via ``bot/modlog.py``).
 """
+import time
 from datetime import timedelta
 
 import discord
@@ -14,6 +15,9 @@ from discord.ext import commands
 from bot import embeds
 from bot.checks import can_moderate, check_invoker_can_moderate
 from bot.modlog import log_action
+from bot.warns import (apply_escalation, describe_step, escalation_action,
+                       next_escalation_action)
+from operations.moderation import ModerationOperations
 
 
 async def _deny(interaction, reason: str):
@@ -161,7 +165,15 @@ class ModerationCog(commands.Cog):
                                     case_number=case["case_number"]), ephemeral=True)
 
     # -- warns ----------------------------------------------------------------
-    @app_commands.command(name="warn", description="Warn a member (auto-timeout at the warn limit)")
+    def _ladder(self, guild_id: int):
+        """This guild's strike escalation ladder (per-guild or default)."""
+        store = getattr(self.bot, "guild_settings", None)
+        if store is not None:
+            return store.get_escalation_ladder(guild_id)
+        from bot.warns import DEFAULT_LADDER
+        return DEFAULT_LADDER
+
+    @app_commands.command(name="warn", description="Warn a member (strike escalation ladder applies)")
     @app_commands.describe(member="Member to warn", reason="Why they are being warned")
     @app_commands.checks.has_permissions(moderate_members=True)
     async def warn(self, interaction: discord.Interaction, member: discord.Member,
@@ -174,29 +186,45 @@ class ModerationCog(commands.Cog):
             await _deny(interaction, why)
             return
         await interaction.response.defer(ephemeral=True)
+        ladder = self._ladder(interaction.guild.id)
         warn = self.bot.warn_store.add_warn(interaction.guild.id, member.id,
                                             interaction.user.id, reason)
         total = self.bot.warn_store.count_warnings(interaction.guild.id, member.id)
         case = await log_action(self.bot, interaction.guild, "Warn", member.id,
                                 member, interaction.user, reason,
-                                extra=f"Warn #{warn['case_number']} — total warns: {total}")
+                                extra=f"Warn #{warn['case_number']} — total strikes: {total}")
+        step = escalation_action(total, ladder)
         description = (f"{member.mention} has been warned.\n"
                        f"**Reason:** {reason}\n"
-                       f"**Total warns:** {total}/{self.bot.settings.warn_limit}")
-        if total >= self.bot.settings.warn_limit:
-            try:
-                await member.timeout(timedelta(minutes=60),
-                                     reason="Auto-timeout: reached warn limit")
-                description += ("\n\n⚠️ **Auto-timeout:** warn limit reached — "
-                                "timed out for 60 minutes.")
-                await log_action(self.bot, interaction.guild, "Auto-timeout", member.id,
-                                 member, self.bot.user,
-                                 f"Reached {total} warns (limit {self.bot.settings.warn_limit})")
-            except discord.Forbidden:
-                description += "\n\n⚠️ Warn limit reached, but I could not auto-timeout them (missing permission)."
+                       f"**Strikes:** {total} (this strike: {describe_step(step)})")
+        escalation = await apply_escalation(self.bot, interaction.guild, member,
+                                            total, ladder, actor=interaction.user)
+        description += f"\n\n{escalation}"
+        nxt = next_escalation_action(total, ladder)
+        if nxt is not None:
+            description += f"\nNext strike: {describe_step(nxt)}."
         await interaction.followup.send(
             embed=embeds.mod_action("Warn", member, interaction.user, description,
                                     case_number=case["case_number"]), ephemeral=True)
+
+    @app_commands.command(name="escalation", description="Show a member's strikes and the next escalation step")
+    @app_commands.describe(member="Member to look up")
+    @app_commands.checks.has_permissions(moderate_members=True)
+    async def escalation(self, interaction: discord.Interaction, member: discord.Member):
+        ladder = self._ladder(interaction.guild.id)
+        total = self.bot.warn_store.count_warnings(interaction.guild.id, member.id)
+        lines = [f"**Strikes:** {total}"]
+        for step in sorted(ladder, key=lambda s: s["strikes"]):
+            marker = "➡️ " if step["strikes"] == total + 1 else "   "
+            done = "✅" if step["strikes"] <= total else "  "
+            lines.append(f"{marker}{done} {step['strikes']} strike(s) → "
+                         f"{describe_step(step)}")
+        nxt = next_escalation_action(total, ladder)
+        lines.append(f"\nNext strike: {describe_step(nxt)}." if nxt else
+                     "\nAlready at the top of the ladder.")
+        await interaction.response.send_message(
+            embed=embeds.info(f"📈 Escalation for {member}", "\n".join(lines)),
+            ephemeral=True)
 
     @app_commands.command(name="warnings", description="Show a member's warnings")
     @app_commands.describe(member="Member whose warnings to show")
@@ -357,6 +385,135 @@ class ModerationCog(commands.Cog):
         await interaction.followup.send(
             embed=embeds.success("Role updated",
                                  f"Role {role.mention} {verb} {member.mention}."),
+            ephemeral=True)
+
+    # -- tempban / softban / quarantine --------------------------------------
+    @app_commands.command(name="tempban", description="Ban a member temporarily (auto-unban when it expires)")
+    @app_commands.describe(member="Member to tempban", minutes="Ban length in minutes (max 40320 = 28 days)",
+                           reason="Why they are being tempbanned")
+    @app_commands.checks.has_permissions(ban_members=True)
+    async def tempban(self, interaction: discord.Interaction, member: discord.Member,
+                      minutes: int = 60, reason: str = "No reason given"):
+        if not await self._guard(interaction, member, "ban", "ban_members"):
+            return
+        if minutes < 1 or minutes > 40320:
+            await _deny(interaction, "Duration must be between 1 and 40320 minutes (28 days max).")
+            return
+        await interaction.response.defer(ephemeral=True)
+        ops = ModerationOperations(self.bot, interaction.guild)
+        ok, message = await ops.tempban_user(member.id, minutes, reason)
+        if not ok:
+            await interaction.followup.send(embed=embeds.error("Tempban failed", message),
+                                            ephemeral=True)
+            return
+        case = await log_action(self.bot, interaction.guild, "Tempban", member.id,
+                                member, interaction.user, reason,
+                                extra=f"Duration: {minutes} minutes — auto-unban scheduled")
+        await interaction.followup.send(
+            embed=embeds.mod_action("Tempban", member, interaction.user,
+                                    f"{reason} ({minutes} min, auto-unban)",
+                                    case_number=case["case_number"]), ephemeral=True)
+
+    @app_commands.command(name="softban", description="Ban then immediately unban (kicks + wipes 7 days of messages)")
+    @app_commands.describe(member="Member to softban", reason="Why they are being softbanned")
+    @app_commands.checks.has_permissions(ban_members=True)
+    async def softban(self, interaction: discord.Interaction, member: discord.Member,
+                      reason: str = "No reason given"):
+        if not await self._guard(interaction, member, "ban", "ban_members"):
+            return
+        await interaction.response.defer(ephemeral=True)
+        ops = ModerationOperations(self.bot, interaction.guild)
+        ok, message = await ops.softban_user(member.id, reason)
+        if not ok:
+            await interaction.followup.send(embed=embeds.error("Softban failed", message),
+                                            ephemeral=True)
+            return
+        case = await log_action(self.bot, interaction.guild, "Softban", member.id,
+                                member, interaction.user, reason,
+                                extra="Ban + immediate unban, 7 days of messages deleted")
+        await interaction.followup.send(
+            embed=embeds.mod_action("Softban", member, interaction.user, reason,
+                                    case_number=case["case_number"]), ephemeral=True)
+
+    @app_commands.command(name="quarantine", description="Strip a member's roles and give them the Quarantined role")
+    @app_commands.describe(member="Member to quarantine", reason="Why they are being quarantined")
+    @app_commands.checks.has_permissions(manage_roles=True)
+    async def quarantine(self, interaction: discord.Interaction, member: discord.Member,
+                         reason: str = "No reason given"):
+        if not await self._guard(interaction, member, "quarantine", "manage_roles"):
+            return
+        await interaction.response.defer(ephemeral=True)
+        ops = ModerationOperations(self.bot, interaction.guild)
+        ok, message = await ops.quarantine_user(member, reason)
+        if not ok:
+            await interaction.followup.send(embed=embeds.error("Quarantine failed", message),
+                                            ephemeral=True)
+            return
+        case = await log_action(self.bot, interaction.guild, "Quarantine", member.id,
+                                member, interaction.user, reason, extra=message)
+        await interaction.followup.send(
+            embed=embeds.mod_action("Quarantine", member, interaction.user, message,
+                                    case_number=case["case_number"]), ephemeral=True)
+
+    @app_commands.command(name="unquarantine", description="Restore a quarantined member's original roles")
+    @app_commands.describe(member="Member to unquarantine")
+    @app_commands.checks.has_permissions(manage_roles=True)
+    async def unquarantine(self, interaction: discord.Interaction, member: discord.Member):
+        if not await self._guard(interaction, member, "quarantine", "manage_roles"):
+            return
+        await interaction.response.defer(ephemeral=True)
+        ops = ModerationOperations(self.bot, interaction.guild)
+        ok, message = await ops.unquarantine_user(member)
+        if not ok:
+            await interaction.followup.send(embed=embeds.error("Unquarantine failed", message),
+                                            ephemeral=True)
+            return
+        case = await log_action(self.bot, interaction.guild, "Unquarantine", member.id,
+                                member, interaction.user, message)
+        await interaction.followup.send(
+            embed=embeds.mod_action("Unquarantine", member, interaction.user, message,
+                                    case_number=case["case_number"]), ephemeral=True)
+
+    # -- case management ------------------------------------------------------
+    @app_commands.command(name="case", description="View one moderation case by its number")
+    @app_commands.describe(case_number="Case number (see /modlog)")
+    @app_commands.checks.has_permissions(moderate_members=True)
+    async def case(self, interaction: discord.Interaction, case_number: int):
+        case = self.bot.case_store.get_case(interaction.guild.id, case_number)
+        if case is None:
+            await interaction.response.send_message(
+                embed=embeds.error("Case not found", f"No case #{case_number} in this server."),
+                ephemeral=True)
+            return
+        lines = [
+            f"**Action:** {case['action']}",
+            f"**User:** <@{case['user_id']}> (`{case['user_id']}`)",
+            f"**Moderator:** <@{case['moderator_id']}>" if case['moderator_id'] else "**Moderator:** —",
+            f"**Reason:** {case['reason']}",
+            f"**Recorded:** {case['created_at'][:19].replace('T', ' ')} UTC",
+        ]
+        if case['extra']:
+            lines.append(f"**Details:** {case['extra']}")
+        await interaction.response.send_message(
+            embed=embeds.info(f"📋 Case #{case['case_number']}", "\n".join(lines)),
+            ephemeral=True)
+
+    @app_commands.command(name="reason", description="Edit the stored reason of a moderation case")
+    @app_commands.describe(case_number="Case number (see /modlog)", new_reason="The corrected reason")
+    @app_commands.checks.has_permissions(moderate_members=True)
+    async def reason(self, interaction: discord.Interaction, case_number: int,
+                     new_reason: str):
+        updated = self.bot.case_store.update_reason(
+            interaction.guild.id, case_number, new_reason)
+        if updated is None:
+            await interaction.response.send_message(
+                embed=embeds.error("Case not found", f"No case #{case_number} in this server."),
+                ephemeral=True)
+            return
+        await interaction.response.send_message(
+            embed=embeds.success("Reason updated",
+                                 f"Case #{case_number} ({updated['action']}) now says:\n"
+                                 f"**{new_reason}**"),
             ephemeral=True)
 
     # -- modlog ---------------------------------------------------------------

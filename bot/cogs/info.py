@@ -7,18 +7,23 @@ from bot import embeds
 
 HELP_TEXT = """**Moderation**
 `/ban` `/kick` `/timeout` `/untimeout` `/unban` — ban, kick, timeout, remove timeout, unban
-`/warn` `/warnings` `/clearwarns` — warn system (auto-timeout at the warn limit)
+`/tempban` — ban for a set time (auto-unban when it expires)
+`/softban` — ban + immediate unban (wipes 7 days of messages)
+`/quarantine` `/unquarantine` — strip roles / restore them
+`/warn` `/warnings` `/clearwarns` `/escalation` — warn system with a strike ladder: 1st warn, 2nd timeout 10 min, 3rd timeout 1 h, 4th kick, 5th ban
 `/purge` — bulk-delete messages (1–100)
 `/slowmode` — set slowmode delay (0 = off)
 `/lockdown` `/unlock` — lock / unlock the current channel
 `/nick` — change a member's nickname
 `/role` — add or remove a role
 
-**Info**
+**Cases & info**
+`/case` `/reason` — view a case / edit its reason
 `/userinfo` — details about a member
 `/serverinfo` — details about this server
 `/modlog` — recent moderation cases
 `/automod` — AutoMod + raid protection status
+`/settings` — this server's settings (ladder, anti-nuke, logging)
 
 **Terminal mode**
 Run `python main.py` and use the terminal menus for the same actions
@@ -45,7 +50,7 @@ class InfoCog(commands.Cog):
         await interaction.response.send_message(
             embed=embeds.server_info_embed(interaction.guild), ephemeral=True)
 
-    @app_commands.command(name="help", description="Show all PhoenixGuard commands")
+    @app_commands.command(name="help", description="Show all Heaven Moderation System commands")
     async def help(self, interaction: discord.Interaction):
         await interaction.response.send_message(
-            embed=embeds.info("🛡️ PhoenixGuard — Help", HELP_TEXT), ephemeral=True)
+            embed=embeds.info("🛡️ Heaven Moderation System — Help", HELP_TEXT), ephemeral=True)
