@@ -18,7 +18,7 @@ def test_defaults(monkeypatch, tmp_path):
     assert s.warn_limit == 3
     assert s.guild_id is None
     assert s.modlog_channel_id is None
-    assert s.db_path == tmp_path / "phoenixguard.db"
+    assert s.db_path == tmp_path / "heaven_moderation.db"
 
 
 def test_env_parsing(monkeypatch, tmp_path):
