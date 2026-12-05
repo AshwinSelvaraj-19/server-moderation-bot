@@ -1,0 +1,14 @@
+services:
+  phoenixguard:
+    build: .
+    container_name: phoenixguard
+    restart: unless-stopped
+    # Put your real token in a .env file next to this compose file.
+    # Never commit that .env file.
+    env_file:
+      - .env
+    volumes:
+      # Persist warns + modlog cases across restarts
+      - ./data:/app/data
+      # Edit AutoMod rules without rebuilding (restart the container to apply)
+      - ./config/automod.json:/app/config/automod.json:ro
