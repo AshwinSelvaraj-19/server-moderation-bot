@@ -36,5 +36,5 @@ class TerminalApp:
     async def shutdown(self):
         self.running = False
         self.renderer.clear_screen()
-        print("Shutting down PhoenixGuard...")
+        print("Shutting down Heaven Moderation System...")
         await self.bot.close()

@@ -4,7 +4,7 @@ class TerminalRenderer:
         print("\033c", end="", flush=True)
         
     @staticmethod
-    def print_header(title="PHOENIXGUARD", subtitle="MODERATION BOT"):
+    def print_header(title="HEAVEN MODERATION SYSTEM", subtitle="MODERATION BOT"):
         width = 54
         border = "=" * width
         print(f"+{border}+")
@@ -54,6 +54,7 @@ class TerminalRenderer:
         print("[3] AutoMod Status")
         print("[4] Warnings")
         print("[5] Server Information")
+        print("[6] Settings")
         print()
         print("[B] Back")
         print("[0] Exit\n")
@@ -72,7 +73,7 @@ class TerminalRenderer:
         
     @staticmethod
     def print_startup_status():
-        print("Starting PhoenixGuard...\n")
+        print("Starting Heaven Moderation System...\n")
         
     @staticmethod
     def print_success(message):

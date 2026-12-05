@@ -104,6 +104,9 @@ class MenuHandler:
             elif selection == 5:
                 # Server Information
                 return "server_info"
+            elif selection == 6:
+                # Per-guild settings
+                return "settings_menu"
             else:
                 self.renderer.print_error("Invalid selection.")
                 self.renderer.print_info("Please enter a valid option.")
@@ -160,6 +163,14 @@ class MenuHandler:
             new_state = await self.handle_automod_menu_input(user_input)
         elif self.current_state == "view_modlog":
             new_state = await self.handle_view_modlog_input(user_input)
+        elif self.current_state == "tempban_user":
+            new_state = await self.handle_tempban_user_input(user_input)
+        elif self.current_state == "quarantine_menu":
+            new_state = await self.handle_quarantine_menu_input(user_input)
+        elif self.current_state == "view_case":
+            new_state = await self.handle_view_case_input(user_input)
+        elif self.current_state == "settings_menu":
+            new_state = await self.handle_settings_menu_input(user_input)
         elif self.current_state == "server_info":
             new_state = await self.handle_server_info_input(user_input)
         else:
@@ -215,6 +226,14 @@ class MenuHandler:
             return self.show_automod_menu()
         elif self.current_state == "view_modlog":
             return self.show_view_modlog()
+        elif self.current_state == "tempban_user":
+            return await self.show_tempban_user()
+        elif self.current_state == "quarantine_menu":
+            return await self.show_quarantine_menu()
+        elif self.current_state == "view_case":
+            return await self.show_view_case()
+        elif self.current_state == "settings_menu":
+            return self.show_settings_menu()
         elif self.current_state == "server_info":
             return self.show_server_info()
         else:
@@ -238,6 +257,9 @@ class MenuHandler:
         print("[11] Slowmode")
         print("[12] Lockdown / Unlock Channel")
         print("[13] View Modlog")
+        print("[14] Tempban User")
+        print("[15] Quarantine / Unquarantine")
+        print("[16] View Case")
         print()
         print("[B] Back")
         print("[0] Exit\n")
@@ -405,7 +427,7 @@ class MenuHandler:
             print(f"Eligible          : {eligible_count}")
             print(f"Skipped           : {skipped_count}")
             print()
-            print("The PhoenixGuard bot will attempt to ban all eligible members.")
+            print("The Heaven Moderation System bot will attempt to ban all eligible members.")
             print()
             print("Type exactly:")
             print("CONFIRM MASS BAN")
@@ -432,7 +454,7 @@ class MenuHandler:
             print(f"Eligible          : {eligible_count}")
             print(f"Skipped           : {skipped_count}")
             print()
-            print("The PhoenixGuard bot will attempt to kick all eligible members.")
+            print("The Heaven Moderation System bot will attempt to kick all eligible members.")
             print()
             print("Type exactly:")
             print("CONFIRM MASS KICK")
@@ -576,6 +598,15 @@ class MenuHandler:
                 return "lockdown_menu"
             elif selection == 13:
                 return "view_modlog"
+            elif selection == 14:
+                self.temp_data.clear()
+                return "tempban_user"
+            elif selection == 15:
+                self.temp_data.clear()
+                return "quarantine_menu"
+            elif selection == 16:
+                self.temp_data.clear()
+                return "view_case"
             else:
                 self.renderer.print_error("Invalid selection.")
                 return "moderation_menu"
@@ -972,7 +1003,7 @@ class MenuHandler:
             return "server_management_menu"
 
     # ------------------------------------------------------------------
-    # PhoenixGuard v2 — warns, unban, purge, slowmode, lockdown,
+    # Heaven Moderation System v2 — warns, unban, purge, slowmode, lockdown,
     # AutoMod status, modlog, server info
     # ------------------------------------------------------------------
     def _warn_store(self):
@@ -1092,11 +1123,13 @@ class MenuHandler:
                                    self.temp_data["reason"])
                     self.renderer.print_success(
                         f"Warn #{warn['case_number']} recorded. "
-                        f"Total warns: {total}/{self._warn_limit()}")
-                    if total >= self._warn_limit():
+                        f"Total strikes: {total}")
+                    from bot.warns import describe_step, next_escalation_action
+                    step = next_escalation_action(total, self._ladder())
+                    if step is not None:
                         self.renderer.print_info(
-                            "Warn limit reached — use Timeout to auto-timeout this user, "
-                            "or /warn in Discord (auto-timeout is automatic there).")
+                            f"Next strike: {describe_step(step)}. "
+                            f"(Escalation actions apply automatically via /warn in Discord.)")
                 self.temp_data.clear()
                 return target
             self.renderer.print_info("Operation cancelled.")
@@ -1428,7 +1461,9 @@ class MenuHandler:
               f"({raid.get('join_threshold')} joins / {raid.get('window_seconds')}s, "
               f"min age {raid.get('min_account_age_days')}d, "
               f"auto-lockdown: {raid.get('auto_lockdown')})")
-        print(f"Warn limit    : {self._warn_limit()} warns -> 60-min auto-timeout")
+        from bot.warns import describe_step
+        print("Strike ladder  : " + ", ".join(
+            f"{s['strikes']}->{describe_step(s)}" for s in self._ladder()))
         print()
         print("Edit config/automod.json to change rules, then restart the bot.")
         print()
@@ -1497,3 +1532,250 @@ class MenuHandler:
         if user_input == '0':
             return "exit"
         return "server_menu"
+
+    # ------------------------------------------------------------------
+    # Heaven Moderation System v3 — tempban, quarantine, view case, settings
+    # ------------------------------------------------------------------
+    def _guild_settings(self):
+        store = getattr(self.bot, "guild_settings", None)
+        if store is None:
+            return {}
+        try:
+            return store.get_settings(self.selected_guild.id)
+        except Exception:
+            return {}
+
+    def _ladder(self):
+        from bot.warns import DEFAULT_LADDER, describe_step  # noqa: F401
+        store = getattr(self.bot, "guild_settings", None)
+        if store is not None:
+            try:
+                return store.get_escalation_ladder(self.selected_guild.id)
+            except Exception:
+                pass
+        return DEFAULT_LADDER
+
+    async def _fetch_member(self, user_id):
+        try:
+            return await self.selected_guild.fetch_member(int(user_id))
+        except Exception:
+            return None
+
+    # -- tempban ----------------------------------------------------------
+    async def show_tempban_user(self):
+        self.renderer.clear_screen()
+        self.renderer.print_header()
+        self.renderer.print_section_title("TEMPBAN USER")
+        if "user_id" not in self.temp_data:
+            print("Enter User ID >")
+            self.renderer.print_prompt()
+            return "tempban_user"
+        if "duration" not in self.temp_data:
+            print(f"User ID: {self.temp_data['user_id']}")
+            print("\nDuration in minutes (max 40320) >")
+            self.renderer.print_prompt()
+            return "tempban_user"
+        if "awaiting_confirmation" in self.temp_data:
+            print(f"User ID: {self.temp_data['user_id']}")
+            print(f"Duration: {self.temp_data['duration']} minutes")
+            print(f"Reason: {self.temp_data['reason']}")
+            print("\nConfirm tempban? (auto-unban when it expires) [Y/N]")
+            self.renderer.print_prompt()
+            return "tempban_user"
+        print(f"User ID: {self.temp_data['user_id']}")
+        print(f"Duration: {self.temp_data['duration']} minutes")
+        print("\nReason >")
+        self.renderer.print_prompt()
+        return "tempban_user"
+
+    async def handle_tempban_user_input(self, user_input):
+        if user_input.lower() == 'b':
+            self.temp_data.clear()
+            return "moderation_menu"
+        if user_input == '0':
+            return "exit"
+        if "user_id" not in self.temp_data:
+            self.temp_data["user_id"] = user_input.strip()
+            return "tempban_user"
+        if "duration" not in self.temp_data:
+            try:
+                duration = int(user_input.strip())
+                if duration < 1 or duration > 40320:
+                    raise ValueError
+            except ValueError:
+                self.renderer.print_error("Duration must be 1-40320 minutes.")
+                return "tempban_user"
+            self.temp_data["duration"] = duration
+            return "tempban_user"
+        if "awaiting_confirmation" in self.temp_data:
+            if user_input.strip().upper() == 'Y':
+                success, message = await self.moderation_ops.tempban_user(
+                    self.temp_data["user_id"], self.temp_data["duration"],
+                    self.temp_data["reason"])
+                if success:
+                    self._log_case("Tempban", self.temp_data["user_id"],
+                                   f"{self.temp_data['reason']} "
+                                   f"({self.temp_data['duration']} min)")
+                    self.renderer.print_success(message)
+                else:
+                    self.renderer.print_error(message)
+                self.temp_data.clear()
+                return "moderation_menu"
+            self.renderer.print_info("Operation cancelled.")
+            self.temp_data.clear()
+            return "moderation_menu"
+        self.temp_data["reason"] = user_input.strip() or "No reason given"
+        self.temp_data["awaiting_confirmation"] = True
+        return "tempban_user"
+
+    # -- quarantine -------------------------------------------------------
+    async def show_quarantine_menu(self):
+        self.renderer.clear_screen()
+        self.renderer.print_header()
+        self.renderer.print_section_title("QUARANTINE / UNQUARANTINE")
+        if "action" not in self.temp_data:
+            print("[1] Quarantine (strip roles, give Quarantined role)")
+            print("[2] Unquarantine (restore saved roles)")
+            print()
+            print("[B] Back")
+            print("[0] Exit\n")
+            self.renderer.print_prompt()
+            return "quarantine_menu"
+        if "user_id" not in self.temp_data:
+            print("Enter User ID >")
+            self.renderer.print_prompt()
+            return "quarantine_menu"
+        if self.temp_data["action"] == "quarantine" and "reason" not in self.temp_data:
+            print(f"User ID: {self.temp_data['user_id']}")
+            print("\nReason >")
+            self.renderer.print_prompt()
+            return "quarantine_menu"
+        verb = "Quarantine" if self.temp_data["action"] == "quarantine" else "Unquarantine"
+        print(f"User ID: {self.temp_data['user_id']}")
+        print(f"\nConfirm {verb.lower()}? [Y/N]")
+        self.renderer.print_prompt()
+        return "quarantine_menu"
+
+    async def handle_quarantine_menu_input(self, user_input):
+        if user_input.lower() == 'b':
+            self.temp_data.clear()
+            return "moderation_menu"
+        if user_input == '0':
+            return "exit"
+        if "action" not in self.temp_data:
+            if user_input.strip() == "1":
+                self.temp_data["action"] = "quarantine"
+            elif user_input.strip() == "2":
+                self.temp_data["action"] = "unquarantine"
+            else:
+                self.renderer.print_error("Enter 1 to quarantine or 2 to unquarantine.")
+            return "quarantine_menu"
+        if "user_id" not in self.temp_data:
+            self.temp_data["user_id"] = user_input.strip()
+            return "quarantine_menu"
+        if self.temp_data["action"] == "quarantine" and "reason" not in self.temp_data:
+            self.temp_data["reason"] = user_input.strip() or "No reason given"
+            return "quarantine_menu"
+        if user_input.strip().upper() != 'Y':
+            self.renderer.print_info("Operation cancelled.")
+            self.temp_data.clear()
+            return "moderation_menu"
+        member = await self._fetch_member(self.temp_data["user_id"])
+        if member is None:
+            self.renderer.print_error("Member not found in this server.")
+            self.temp_data.clear()
+            return "moderation_menu"
+        if self.temp_data["action"] == "quarantine":
+            success, message = await self.moderation_ops.quarantine_user(
+                member, self.temp_data.get("reason", "No reason given"))
+            action_name = "Quarantine"
+        else:
+            success, message = await self.moderation_ops.unquarantine_user(member)
+            action_name = "Unquarantine"
+        if success:
+            self._log_case(action_name, self.temp_data["user_id"], message)
+            self.renderer.print_success(message)
+        else:
+            self.renderer.print_error(message)
+        self.temp_data.clear()
+        return "moderation_menu"
+
+    # -- view case --------------------------------------------------------
+    async def show_view_case(self):
+        self.renderer.clear_screen()
+        self.renderer.print_header()
+        self.renderer.print_section_title("VIEW CASE")
+        if "case_number" not in self.temp_data:
+            print("Enter case number >")
+            self.renderer.print_prompt()
+            return "view_case"
+        store = self._case_store()
+        if store is None:
+            self.renderer.print_error("Case store is not available (bot not started).")
+        else:
+            try:
+                number = int(self.temp_data["case_number"])
+            except (TypeError, ValueError):
+                number = None
+            case = store.get_case(self.selected_guild.id, number) if number else None
+            if case is None:
+                print(f"\nNo case #{self.temp_data['case_number']} in this server.")
+            else:
+                print()
+                print(f"Case #{case['case_number']} — {case['action']}")
+                print(f"User      : {case['user_id']}")
+                print(f"Moderator : {case['moderator_id']}")
+                print(f"Reason    : {case['reason']}")
+                print(f"Recorded  : {case['created_at'][:19].replace('T', ' ')} UTC")
+                if case["extra"]:
+                    print(f"Details   : {case['extra']}")
+        print("\n[B] Back")
+        self.renderer.print_prompt()
+        return "view_case"
+
+    async def handle_view_case_input(self, user_input):
+        if "case_number" not in self.temp_data:
+            if user_input.lower() == 'b' or user_input == '0':
+                self.temp_data.clear()
+                return "moderation_menu" if user_input.lower() == 'b' else "exit"
+            self.temp_data["case_number"] = user_input.strip()
+            return "view_case"
+        self.temp_data.clear()
+        return "moderation_menu"
+
+    # -- settings view ----------------------------------------------------
+    def show_settings_menu(self):
+        self.renderer.clear_screen()
+        self.renderer.print_header()
+        self.renderer.print_section_title("SETTINGS")
+        cfg = self._guild_settings()
+        modlog_id = cfg.get("modlog_channel_id")
+        print(f"Modlog channel : {modlog_id if modlog_id else 'not set (SQLite only)'}")
+        warn_limit = cfg.get("warn_limit")
+        print(f"Warn limit     : {warn_limit if warn_limit is not None else self._warn_limit()} (env fallback)")
+        print("Escalation ladder:")
+        from bot.warns import describe_step
+        for step in self._ladder():
+            print(f"  {step['strikes']} strike(s) -> {describe_step(step)}")
+        antinuke = cfg.get("antinuke", {})
+        print(f"Anti-nuke      : {'enabled' if antinuke.get('enabled') else 'disabled'} "
+              f"({antinuke.get('thresholds', {})})")
+        print(f"Logging        : {cfg.get('log', {})}")
+        quarantine_id = cfg.get("quarantine_role_id")
+        print(f"Quarantine role: {quarantine_id if quarantine_id else 'not created yet'}")
+        print()
+        print("Per-guild settings override config/automod.json and .env defaults.")
+        print()
+        print("[B] Back")
+        print("[0] Exit\n")
+        self.renderer.print_prompt()
+        return "settings_menu"
+
+    async def handle_settings_menu_input(self, user_input):
+        if user_input.lower() == 'b':
+            self.temp_data.clear()
+            return "server_menu"
+        if user_input == '0':
+            return "exit"
+        self.renderer.print_info("Press B to go back.")
+        return "settings_menu"

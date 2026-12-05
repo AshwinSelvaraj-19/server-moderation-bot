@@ -1,4 +1,4 @@
-"""PhoenixGuard v2 — entry point.
+"""Heaven Moderation System v3 — entry point.
 
 Usage:
     python main.py                 # run bot + terminal menus (default)
@@ -9,7 +9,7 @@ import argparse
 import asyncio
 import sys
 import io
-from bot.client import PhoenixGuardBot
+from bot.client import HeavenModerationBot
 from terminal.app import TerminalApp
 from terminal.renderer import TerminalRenderer
 from config.settings import settings
@@ -55,7 +55,7 @@ async def main():
     renderer.print_success("Loading configuration")
     renderer.print_success("Connecting to Discord...")
 
-    bot = PhoenixGuardBot(settings.discord_token)
+    bot = HeavenModerationBot(settings.discord_token)
     app = TerminalApp(bot)
 
     try:
@@ -88,8 +88,8 @@ async def main():
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="phoenixguard",
-        description="PhoenixGuard — free open-source Discord moderation bot "
+        prog="heaven-moderation",
+        description="Heaven Moderation System — free open-source Discord moderation bot "
                     "(slash commands, warns, AutoMod, raid protection, modlog, terminal mode).")
     parser.add_argument(
         "--check-config", action="store_true",

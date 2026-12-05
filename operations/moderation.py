@@ -337,3 +337,154 @@ class ModerationOperations:
             return False, "Bot does not have permission to perform this operation.\nRequired permission: Ban Members"
         except discord.HTTPException as e:
             return False, f"Operation failed.\nReason: {e}"
+
+    # -- v3: tempban / softban / quarantine -------------------------------
+    async def _fetch_member_or_error(self, user_id):
+        """Fetch a member; returns (member, error_message_or_None)."""
+        try:
+            member = await self.guild.fetch_member(int(user_id))
+            return member, None
+        except (ValueError, TypeError):
+            return None, "Invalid user ID."
+        except discord.NotFound:
+            return None, "Member not found in this server."
+        except discord.HTTPException as e:
+            return None, f"Error fetching member: {e}"
+
+    async def tempban_user(self, user_id, duration_minutes, reason="No reason given"):
+        """Ban a member for ``duration_minutes``; the bot unbans them
+        automatically when the timer fires (persisted in SQLite, so it
+        survives restarts). Returns (success, message)."""
+        import time
+        has_perm, perm_name = self.check_ban_permission()
+        if not has_perm:
+            return False, f"Bot does not have permission to perform this operation.\nRequired permission: {perm_name}"
+        if duration_minutes < 1 or duration_minutes > 40320:
+            return False, "Duration must be between 1 and 40320 minutes (28 days max)."
+        member, error = await self._fetch_member_or_error(user_id)
+        if error:
+            return False, error
+        can_ban, reason_check = await self.can_ban_member(member)
+        if not can_ban:
+            return False, f"Cannot moderate this member.\nReason: {reason_check}"
+        try:
+            await member.ban(reason=f"Tempban ({duration_minutes} min): {reason}",
+                             delete_message_days=0)
+        except discord.Forbidden:
+            return False, "Bot does not have permission to perform this operation.\nRequired permission: Ban Members"
+        except discord.HTTPException as e:
+            return False, f"Operation failed.\nReason: {e}"
+        timer_store = getattr(self.bot, "timer_store", None)
+        if timer_store is not None:
+            timer_store.add_timer(
+                self.guild.id, member.id, "unban",
+                time.time() + duration_minutes * 60, reason)
+        return True, (f"Successfully tempbanned {member.name} ({member.id}) "
+                      f"for {duration_minutes} minutes")
+
+    async def softban_user(self, user_id, reason="No reason given"):
+        """Ban then immediately unban: kicks the member and wipes up to
+        7 days of their messages. Returns (success, message)."""
+        has_perm, perm_name = self.check_ban_permission()
+        if not has_perm:
+            return False, f"Bot does not have permission to perform this operation.\nRequired permission: {perm_name}"
+        member, error = await self._fetch_member_or_error(user_id)
+        if error:
+            return False, error
+        can_ban, reason_check = await self.can_ban_member(member)
+        if not can_ban:
+            return False, f"Cannot moderate this member.\nReason: {reason_check}"
+        try:
+            await member.ban(reason=f"Softban: {reason}", delete_message_days=7)
+            await self.guild.unban(member, reason=f"Softban (immediate unban): {reason}")
+            return True, f"Successfully softbanned {member.name} ({member.id})"
+        except discord.Forbidden:
+            return False, "Bot does not have permission to perform this operation.\nRequired permission: Ban Members"
+        except discord.HTTPException as e:
+            return False, f"Operation failed.\nReason: {e}"
+
+    def _quarantine_role(self):
+        """The guild's quarantine role: per-guild setting first, then a
+        role named 'Quarantined', else None (caller creates it)."""
+        store = getattr(self.bot, "guild_settings", None)
+        if store is not None:
+            role_id = store.quarantine_role_id(self.guild.id)
+            if role_id:
+                role = self.guild.get_role(role_id)
+                if role is not None:
+                    return role
+        for role in getattr(self.guild, "roles", []):
+            if role.name == "Quarantined":
+                return role
+        return None
+
+    async def quarantine_user(self, member, reason="No reason given"):
+        """Strip a member's roles (saved in SQLite) and give them the
+        Quarantined role. Returns (success, message)."""
+        from bot.checks import check_member_moderatable
+        if not self.guild.me.guild_permissions.manage_roles:
+            return False, "Bot does not have permission to perform this operation.\nRequired permission: Manage Roles"
+        ok, why = check_member_moderatable(self.guild, member, "quarantine")
+        if not ok:
+            return False, f"Cannot moderate this member.\nReason: {why}"
+        role = self._quarantine_role()
+        if role is None:
+            try:
+                perms = discord.Permissions(
+                    send_messages=False, add_reactions=False,
+                    connect=False, speak=False,
+                    create_public_threads=False, create_private_threads=False,
+                    send_messages_in_threads=False)
+                role = await self.guild.create_role(
+                    name="Quarantined", permissions=perms,
+                    reason="Heaven Moderation System quarantine role")
+            except discord.Forbidden:
+                return False, "Bot does not have permission to perform this operation.\nRequired permission: Manage Roles"
+            except discord.HTTPException as e:
+                return False, f"Operation failed.\nReason: {e}"
+            store = getattr(self.bot, "guild_settings", None)
+            if store is not None:
+                store.update_settings(self.guild.id, {"quarantine_role_id": role.id})
+        original_ids = [r.id for r in member.roles
+                        if r.id != self.guild.default_role.id and r.id != role.id]
+        timer_store = getattr(self.bot, "timer_store", None)
+        if timer_store is not None:
+            timer_store.save_quarantine_roles(self.guild.id, member.id, original_ids)
+        try:
+            if original_ids:
+                await member.remove_roles(
+                    *[r for r in member.roles if r.id in original_ids],
+                    reason=f"Quarantine: {reason}")
+            await member.add_roles(role, reason=f"Quarantine: {reason}")
+            return True, (f"{member.name} ({member.id}) is quarantined "
+                          f"({len(original_ids)} role(s) saved for restore)")
+        except discord.Forbidden:
+            return False, "Bot does not have permission to perform this operation.\nRequired permission: Manage Roles"
+        except discord.HTTPException as e:
+            return False, f"Operation failed.\nReason: {e}"
+
+    async def unquarantine_user(self, member):
+        """Remove the Quarantined role and restore the member's saved roles."""
+        role = self._quarantine_role()
+        if role is None or role not in member.roles:
+            return False, "That member is not quarantined (no Quarantined role)."
+        timer_store = getattr(self.bot, "timer_store", None)
+        saved_ids = (timer_store.get_quarantine_roles(self.guild.id, member.id)
+                     if timer_store is not None else [])
+        try:
+            await member.remove_roles(role, reason="Unquarantine")
+            restored = []
+            for role_id in saved_ids:
+                saved = self.guild.get_role(role_id)
+                if saved is not None:
+                    restored.append(saved)
+            if restored:
+                await member.add_roles(*restored, reason="Unquarantine: restore roles")
+        except discord.Forbidden:
+            return False, "Bot does not have permission to perform this operation.\nRequired permission: Manage Roles"
+        except discord.HTTPException as e:
+            return False, f"Operation failed.\nReason: {e}"
+        if timer_store is not None:
+            timer_store.clear_quarantine_roles(self.guild.id, member.id)
+        return True, (f"{member.name} ({member.id}) is unquarantined "
+                      f"({len(restored)} role(s) restored)")

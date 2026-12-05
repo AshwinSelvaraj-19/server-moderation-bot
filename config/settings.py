@@ -1,4 +1,4 @@
-"""PhoenixGuard configuration.
+"""Heaven Moderation System configuration.
 
 All secrets come from environment variables (loaded from ``.env``).
 Never put a real token in code or in ``.env.example``.
@@ -10,7 +10,7 @@ from dotenv import load_dotenv
 
 
 class Settings:
-    """Load and validate PhoenixGuard settings from the environment."""
+    """Load and validate Heaven Moderation System settings from the environment."""
 
     def __init__(self, env_file: str | Path | None = None):
         load_dotenv(dotenv_path=env_file)
@@ -35,7 +35,7 @@ class Settings:
     @property
     def db_path(self) -> Path:
         """Path to the SQLite database (warns + modlog cases)."""
-        return self.data_dir / "phoenixguard.db"
+        return self.data_dir / "heaven_moderation.db"
 
     @property
     def automod_config_path(self) -> Path:

@@ -1,6 +1,6 @@
 import asyncio
 from terminal.menus import MenuHandler
-from bot.client import PhoenixGuardBot
+from bot.client import HeavenModerationBot
 from operations.moderation import ModerationOperations
 from operations.server_management import ServerManagementOperations
 
