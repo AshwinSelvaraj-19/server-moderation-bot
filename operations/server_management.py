@@ -167,3 +167,53 @@ class ServerManagementOperations:
             print()
         
         return successful, failed, failed_reasons
+    async def purge_messages(self, channel, amount: int):
+        """Bulk-delete up to ``amount`` recent messages in ``channel``.
+
+        Returns (deleted_count, error_message_or_None).
+        """
+        if amount < 1 or amount > 100:
+            return 0, "Amount must be between 1 and 100."
+        if not channel.permissions_for(self.guild.me).manage_messages:
+            return 0, "Bot does not have permission to perform this operation.\nRequired permission: Manage Messages"
+        try:
+            deleted = await channel.purge(limit=amount)
+            return len(deleted), None
+        except discord.Forbidden:
+            return 0, "Bot does not have permission to perform this operation.\nRequired permission: Manage Messages"
+        except discord.HTTPException as e:
+            return 0, f"Operation failed.\nReason: {e}"
+
+    async def set_slowmode(self, channel, seconds: int):
+        """Set slowmode delay (0-21600 seconds) on a text channel."""
+        if seconds < 0 or seconds > 21600:
+            return False, "Slowmode must be between 0 and 21600 seconds."
+        if not channel.permissions_for(self.guild.me).manage_channels:
+            return False, "Bot does not have permission to perform this operation.\nRequired permission: Manage Channels"
+        try:
+            await channel.edit(slowmode_delay=seconds)
+            return True, f"Slowmode set to {seconds}s in #{channel.name}"
+        except discord.Forbidden:
+            return False, "Bot does not have permission to perform this operation.\nRequired permission: Manage Channels"
+        except discord.HTTPException as e:
+            return False, f"Operation failed.\nReason: {e}"
+
+    async def set_lockdown(self, channel, locked: bool):
+        """Lock (or unlock) a text channel for @everyone.
+
+        Locking denies Send Messages for the default role; unlocking
+        restores it to neutral (None) so category/server defaults apply.
+        Returns (success, message).
+        """
+        if not channel.permissions_for(self.guild.me).manage_channels:
+            return False, "Bot does not have permission to perform this operation.\nRequired permission: Manage Channels"
+        try:
+            overwrite = channel.overwrites_for(self.guild.default_role)
+            overwrite.send_messages = False if locked else None
+            await channel.set_permissions(self.guild.default_role, overwrite=overwrite)
+            state = "locked down" if locked else "unlocked"
+            return True, f"#{channel.name} has been {state}."
+        except discord.Forbidden:
+            return False, "Bot does not have permission to perform this operation.\nRequired permission: Manage Channels"
+        except discord.HTTPException as e:
+            return False, f"Operation failed.\nReason: {e}"

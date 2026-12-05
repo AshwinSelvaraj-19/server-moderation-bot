@@ -51,8 +51,8 @@ class TerminalRenderer:
     def print_operations_menu():
         print("[1] Moderation")
         print("[2] Server Management")
-        print("[3] AutoMod")
-        print("[4] Users")
+        print("[3] AutoMod Status")
+        print("[4] Warnings")
         print("[5] Server Information")
         print()
         print("[B] Back")

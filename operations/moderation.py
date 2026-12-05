@@ -1,73 +1,43 @@
 import discord
 from datetime import datetime, timedelta
 
+from bot.checks import check_guild_permission, check_member_moderatable
+
 
 class ModerationOperations:
     def __init__(self, bot, guild):
         self.bot = bot
         self.guild = guild
         self.renderer = None  # Will be set by menu handler
-    
+
     def set_renderer(self, renderer):
         self.renderer = renderer
-    
-    # Permission pre-checks (before fetching members)
+
+    # Permission pre-checks (before fetching members).
+    # Delegated to bot.checks — the same helpers the slash commands use.
     def check_ban_permission(self):
         """Check if bot has Ban Members permission"""
-        if not self.guild.me.guild_permissions.ban_members:
-            return False, "Ban Members"
-        return True, None
-    
+        return check_guild_permission(self.guild, "ban_members")
+
     def check_kick_permission(self):
         """Check if bot has Kick Members permission"""
-        if not self.guild.me.guild_permissions.kick_members:
-            return False, "Kick Members"
-        return True, None
-    
+        return check_guild_permission(self.guild, "kick_members")
+
     def check_timeout_permission(self):
         """Check if bot has Moderate Members permission"""
-        if not self.guild.me.guild_permissions.moderate_members:
-            return False, "Moderate Members"
-        return True, None
-    
+        return check_guild_permission(self.guild, "moderate_members")
+
     async def can_ban_member(self, member):
         """Check if bot can ban the given member (role hierarchy only, assumes permission already checked)"""
-        if member == self.guild.owner:
-            return False, "Member is the server owner."
-        
-        if member == self.guild.me:
-            return False, "Cannot moderate the bot itself."
-        
-        if member.top_role >= self.guild.me.top_role:
-            return False, "Member role is higher than or equal to the bot's highest role."
-        
-        return True, "Can ban"
-    
+        return check_member_moderatable(self.guild, member, "ban")
+
     async def can_kick_member(self, member):
         """Check if bot can kick the given member (role hierarchy only)"""
-        if member == self.guild.owner:
-            return False, "Member is the server owner."
-        
-        if member == self.guild.me:
-            return False, "Cannot moderate the bot itself."
-        
-        if member.top_role >= self.guild.me.top_role:
-            return False, "Member role is higher than or equal to the bot's highest role."
-        
-        return True, "Can kick"
-    
+        return check_member_moderatable(self.guild, member, "kick")
+
     async def can_timeout_member(self, member):
         """Check if bot can timeout the given member (role hierarchy only)"""
-        if member == self.guild.owner:
-            return False, "Member is the server owner."
-        
-        if member == self.guild.me:
-            return False, "Cannot moderate the bot itself."
-        
-        if member.top_role >= self.guild.me.top_role:
-            return False, "Member role is higher than or equal to the bot's highest role."
-        
-        return True, "Can timeout"
+        return check_member_moderatable(self.guild, member, "timeout")
     
     async def ban_user(self, user_id, reason):
         """Ban a user from the guild"""
@@ -345,3 +315,25 @@ class ModerationOperations:
             print()
         
         return successful, failed, failed_reasons
+    async def unban_user(self, user_id, reason="No reason given"):
+        """Unban a user by ID (they need not be in the guild)."""
+        has_perm, perm_name = self.check_ban_permission()
+        if not has_perm:
+            return False, f"Bot does not have permission to perform this operation.\nRequired permission: {perm_name}"
+        try:
+            user = await self.bot.fetch_user(int(user_id))
+        except (ValueError, TypeError):
+            return False, "Invalid user ID."
+        except discord.NotFound:
+            return False, "User not found."
+        except discord.HTTPException as e:
+            return False, f"Error fetching user: {e}"
+        try:
+            await self.guild.unban(user, reason=reason)
+            return True, f"Successfully unbanned {user.name} ({user.id})"
+        except discord.NotFound:
+            return False, "That user is not banned in this server."
+        except discord.Forbidden:
+            return False, "Bot does not have permission to perform this operation.\nRequired permission: Ban Members"
+        except discord.HTTPException as e:
+            return False, f"Operation failed.\nReason: {e}"

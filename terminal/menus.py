@@ -2,6 +2,13 @@ import asyncio
 from .renderer import TerminalRenderer
 from operations.moderation import ModerationOperations
 from operations.server_management import ServerManagementOperations
+from bot import automod as automod_module
+
+
+def _load_automod_config(bot):
+    """Load automod.json (via bot settings path when available)."""
+    path = getattr(getattr(bot, "settings", None), "automod_config_path", None)
+    return automod_module.load_config(path)
 
 class MenuHandler:
     def __init__(self, bot):
@@ -87,17 +94,16 @@ class MenuHandler:
                 self.server_ops.set_renderer(self.renderer)
                 return "server_management_menu"
             elif selection == 3:
-                # AutoMod (placeholder)
-                self.renderer.print_info("AutoMod operations will be implemented in a future phase.")
-                return "server_menu"
+                # AutoMod status / config view
+                return "automod_menu"
             elif selection == 4:
-                # Users (placeholder)
-                self.renderer.print_info("Users operations will be implemented in a future phase.")
-                return "server_menu"
+                # Warns
+                self.moderation_ops = ModerationOperations(self.bot, self.selected_guild)
+                self.moderation_ops.set_renderer(self.renderer)
+                return "warnings_menu"
             elif selection == 5:
-                # Server Information (placeholder)
-                self.renderer.print_info("Server Information will be implemented in a future phase.")
-                return "server_menu"
+                # Server Information
+                return "server_info"
             else:
                 self.renderer.print_error("Invalid selection.")
                 self.renderer.print_info("Please enter a valid option.")
@@ -134,6 +140,28 @@ class MenuHandler:
             new_state = await self.handle_create_channel_input(user_input)
         elif self.current_state == "create_multiple_channels":
             new_state = await self.handle_create_multiple_channels_input(user_input)
+        elif self.current_state == "warn_user":
+            new_state = await self.handle_warn_user_input(user_input)
+        elif self.current_state == "view_warnings":
+            new_state = await self.handle_view_warnings_input(user_input)
+        elif self.current_state == "warnings_menu":
+            new_state = await self.handle_warnings_menu_input(user_input)
+        elif self.current_state == "clear_warnings":
+            new_state = await self.handle_clear_warnings_input(user_input)
+        elif self.current_state == "unban_user":
+            new_state = await self.handle_unban_user_input(user_input)
+        elif self.current_state == "purge_messages":
+            new_state = await self.handle_purge_messages_input(user_input)
+        elif self.current_state == "slowmode":
+            new_state = await self.handle_slowmode_input(user_input)
+        elif self.current_state == "lockdown_menu":
+            new_state = await self.handle_lockdown_menu_input(user_input)
+        elif self.current_state == "automod_menu":
+            new_state = await self.handle_automod_menu_input(user_input)
+        elif self.current_state == "view_modlog":
+            new_state = await self.handle_view_modlog_input(user_input)
+        elif self.current_state == "server_info":
+            new_state = await self.handle_server_info_input(user_input)
         else:
             new_state = "exit"
             
@@ -167,6 +195,28 @@ class MenuHandler:
             return self.show_create_channel()
         elif self.current_state == "create_multiple_channels":
             return self.show_create_multiple_channels()
+        elif self.current_state == "warn_user":
+            return await self.show_warn_user()
+        elif self.current_state == "view_warnings":
+            return await self.show_view_warnings()
+        elif self.current_state == "warnings_menu":
+            return self.show_warnings_menu()
+        elif self.current_state == "clear_warnings":
+            return await self.show_clear_warnings()
+        elif self.current_state == "unban_user":
+            return await self.show_unban_user()
+        elif self.current_state == "purge_messages":
+            return await self.show_purge_messages()
+        elif self.current_state == "slowmode":
+            return await self.show_slowmode()
+        elif self.current_state == "lockdown_menu":
+            return await self.show_lockdown_menu()
+        elif self.current_state == "automod_menu":
+            return self.show_automod_menu()
+        elif self.current_state == "view_modlog":
+            return self.show_view_modlog()
+        elif self.current_state == "server_info":
+            return self.show_server_info()
         else:
             return "exit"
     
@@ -181,11 +231,18 @@ class MenuHandler:
         print("[4] Remove Timeout")
         print("[5] Mass Ban Members")
         print("[6] Mass Kick Members")
+        print("[7] Warn User")
+        print("[8] View Warnings")
+        print("[9] Unban User")
+        print("[10] Purge Messages")
+        print("[11] Slowmode")
+        print("[12] Lockdown / Unlock Channel")
+        print("[13] View Modlog")
         print()
         print("[B] Back")
         print("[0] Exit\n")
         self.renderer.print_prompt()
-        
+
         return "moderation_menu"
     
     async def show_server_management_menu(self):
@@ -491,6 +548,34 @@ class MenuHandler:
                 self.temp_data["eligible_members"] = eligible
                 self.temp_data["skipped_count"] = len(skipped)
                 return "mass_kick"
+            elif selection == 7:
+                self.temp_data.clear()
+                self.temp_data["return_to"] = "moderation_menu"
+                return "warn_user"
+            elif selection == 8:
+                self.temp_data.clear()
+                self.temp_data["return_to"] = "moderation_menu"
+                return "view_warnings"
+            elif selection == 9:
+                self.temp_data.clear()
+                return "unban_user"
+            elif selection == 10:
+                self.temp_data.clear()
+                self.server_ops = ServerManagementOperations(self.bot, self.selected_guild)
+                self.server_ops.set_renderer(self.renderer)
+                return "purge_messages"
+            elif selection == 11:
+                self.temp_data.clear()
+                self.server_ops = ServerManagementOperations(self.bot, self.selected_guild)
+                self.server_ops.set_renderer(self.renderer)
+                return "slowmode"
+            elif selection == 12:
+                self.temp_data.clear()
+                self.server_ops = ServerManagementOperations(self.bot, self.selected_guild)
+                self.server_ops.set_renderer(self.renderer)
+                return "lockdown_menu"
+            elif selection == 13:
+                return "view_modlog"
             else:
                 self.renderer.print_error("Invalid selection.")
                 return "moderation_menu"
@@ -885,3 +970,530 @@ class MenuHandler:
             self.renderer.print_info("Operation cancelled.")
             self.temp_data.clear()
             return "server_management_menu"
+
+    # ------------------------------------------------------------------
+    # PhoenixGuard v2 — warns, unban, purge, slowmode, lockdown,
+    # AutoMod status, modlog, server info
+    # ------------------------------------------------------------------
+    def _warn_store(self):
+        return getattr(self.bot, "warn_store", None)
+
+    def _case_store(self):
+        return getattr(self.bot, "case_store", None)
+
+    def _warn_limit(self):
+        return getattr(getattr(self.bot, "settings", None), "warn_limit", 3)
+
+    def _log_case(self, action, user_id, reason, moderator_id=0):
+        store = self._case_store()
+        if store is not None:
+            try:
+                return store.add_case(self.selected_guild.id, action, int(user_id),
+                                      moderator_id=moderator_id, reason=reason)
+            except (ValueError, TypeError):
+                pass
+        return None
+
+    def _text_channels(self):
+        guild = self.selected_guild
+        channels = getattr(guild, "text_channels", None)
+        if channels is not None:
+            return list(channels)
+        return [c for c in getattr(guild, "channels", [])
+                if getattr(c, "type", None) is not None
+                and "text" in str(getattr(c, "type", "")).lower()]
+
+    def _return_to(self):
+        return self.temp_data.pop("return_to", "moderation_menu")
+
+    # -- warnings menu ---------------------------------------------------
+    def show_warnings_menu(self):
+        self.renderer.clear_screen()
+        self.renderer.print_header()
+        self.renderer.print_section_title("WARNINGS")
+        print("[1] Warn User")
+        print("[2] View Warnings")
+        print("[3] Clear Warnings")
+        print()
+        print("[B] Back")
+        print("[0] Exit\n")
+        self.renderer.print_prompt()
+        return "warnings_menu"
+
+    async def handle_warnings_menu_input(self, user_input):
+        if user_input.lower() == 'b':
+            self.temp_data.clear()
+            return "server_menu"
+        if user_input == '0':
+            return "exit"
+        try:
+            selection = int(user_input)
+        except ValueError:
+            self.renderer.print_error("Invalid selection.")
+            return "warnings_menu"
+        if selection == 1:
+            self.temp_data.clear()
+            self.temp_data["return_to"] = "warnings_menu"
+            return "warn_user"
+        if selection == 2:
+            self.temp_data.clear()
+            self.temp_data["return_to"] = "warnings_menu"
+            return "view_warnings"
+        if selection == 3:
+            self.temp_data.clear()
+            self.temp_data["return_to"] = "warnings_menu"
+            return "clear_warnings"
+        self.renderer.print_error("Invalid selection.")
+        return "warnings_menu"
+
+    # -- warn user --------------------------------------------------------
+    async def show_warn_user(self):
+        self.renderer.clear_screen()
+        self.renderer.print_header()
+        self.renderer.print_section_title("WARN USER")
+        if "user_id" not in self.temp_data:
+            print("Enter User ID >")
+            self.renderer.print_prompt()
+            return "warn_user"
+        if "awaiting_confirmation" in self.temp_data:
+            print(f"User ID: {self.temp_data['user_id']}")
+            print(f"Reason: {self.temp_data['reason']}")
+            print("\nConfirm warn? [Y/N]")
+            self.renderer.print_prompt()
+            return "warn_user"
+        print(f"User ID: {self.temp_data['user_id']}")
+        print("\nReason >")
+        self.renderer.print_prompt()
+        return "warn_user"
+
+    async def handle_warn_user_input(self, user_input):
+        if user_input.lower() == 'b':
+            target = self._return_to()
+            self.temp_data.clear()
+            return target
+        if user_input == '0':
+            return "exit"
+        if "user_id" not in self.temp_data:
+            self.temp_data["user_id"] = user_input.strip()
+            return "warn_user"
+        if "awaiting_confirmation" in self.temp_data:
+            target = self._return_to()
+            if user_input.strip().upper() == 'Y':
+                store = self._warn_store()
+                if store is None:
+                    self.renderer.print_error("Warn store is not available (bot not started).")
+                else:
+                    warn = store.add_warn(self.selected_guild.id,
+                                          int(self.temp_data["user_id"]), 0,
+                                          self.temp_data["reason"])
+                    total = store.count_warnings(self.selected_guild.id,
+                                                 int(self.temp_data["user_id"]))
+                    self._log_case("Warn", self.temp_data["user_id"],
+                                   self.temp_data["reason"])
+                    self.renderer.print_success(
+                        f"Warn #{warn['case_number']} recorded. "
+                        f"Total warns: {total}/{self._warn_limit()}")
+                    if total >= self._warn_limit():
+                        self.renderer.print_info(
+                            "Warn limit reached — use Timeout to auto-timeout this user, "
+                            "or /warn in Discord (auto-timeout is automatic there).")
+                self.temp_data.clear()
+                return target
+            self.renderer.print_info("Operation cancelled.")
+            self.temp_data.clear()
+            return target
+        self.temp_data["reason"] = user_input.strip() or "No reason given"
+        self.temp_data["awaiting_confirmation"] = True
+        return "warn_user"
+
+    # -- view warnings ----------------------------------------------------
+    async def show_view_warnings(self):
+        self.renderer.clear_screen()
+        self.renderer.print_header()
+        self.renderer.print_section_title("VIEW WARNINGS")
+        if "user_id" not in self.temp_data:
+            print("Enter User ID >")
+            self.renderer.print_prompt()
+            return "view_warnings"
+        store = self._warn_store()
+        if store is None:
+            self.renderer.print_error("Warn store is not available (bot not started).")
+        else:
+            warns = store.list_warnings(self.selected_guild.id,
+                                        int(self.temp_data["user_id"]))
+            if not warns:
+                print(f"\nNo warnings for user {self.temp_data['user_id']}.")
+            else:
+                print()
+                for w in warns:
+                    print(f"#{w['case_number']} — {w['reason']} "
+                          f"(by <{w['moderator_id']}>, {w['created_at'][:10]})")
+        print("\n[B] Back")
+        self.renderer.print_prompt()
+        return "view_warnings"
+
+    async def handle_view_warnings_input(self, user_input):
+        if "user_id" not in self.temp_data:
+            if user_input.lower() == 'b' or user_input == '0':
+                target = self._return_to()
+                self.temp_data.clear()
+                return target if user_input.lower() == 'b' else "exit"
+            self.temp_data["user_id"] = user_input.strip()
+            return "view_warnings"
+        target = self._return_to()
+        self.temp_data.clear()
+        return target
+
+    # -- clear warnings ---------------------------------------------------
+    async def show_clear_warnings(self):
+        self.renderer.clear_screen()
+        self.renderer.print_header()
+        self.renderer.print_section_title("CLEAR WARNINGS")
+        if "user_id" not in self.temp_data:
+            print("Enter User ID >")
+            self.renderer.print_prompt()
+            return "clear_warnings"
+        print(f"User ID: {self.temp_data['user_id']}")
+        print("\nClear ALL warnings for this user? [Y/N]")
+        self.renderer.print_prompt()
+        return "clear_warnings"
+
+    async def handle_clear_warnings_input(self, user_input):
+        if user_input.lower() == 'b':
+            target = self._return_to()
+            self.temp_data.clear()
+            return target
+        if user_input == '0':
+            return "exit"
+        if "user_id" not in self.temp_data:
+            self.temp_data["user_id"] = user_input.strip()
+            return "clear_warnings"
+        target = self._return_to()
+        if user_input.strip().upper() == 'Y':
+            store = self._warn_store()
+            if store is None:
+                self.renderer.print_error("Warn store is not available (bot not started).")
+            else:
+                removed = store.clear_warnings(self.selected_guild.id,
+                                               int(self.temp_data["user_id"]))
+                self._log_case("Clear warns", self.temp_data["user_id"],
+                               f"Cleared {removed} warning(s)")
+                self.renderer.print_success(f"Removed {removed} warning(s).")
+        else:
+            self.renderer.print_info("Operation cancelled.")
+        self.temp_data.clear()
+        return target
+
+    # -- unban ------------------------------------------------------------
+    async def show_unban_user(self):
+        self.renderer.clear_screen()
+        self.renderer.print_header()
+        self.renderer.print_section_title("UNBAN USER")
+        if "user_id" not in self.temp_data:
+            print("Enter User ID >")
+            self.renderer.print_prompt()
+            return "unban_user"
+        if "awaiting_confirmation" in self.temp_data:
+            print(f"User ID: {self.temp_data['user_id']}")
+            print(f"Reason: {self.temp_data['reason']}")
+            print("\nConfirm unban? [Y/N]")
+            self.renderer.print_prompt()
+            return "unban_user"
+        print(f"User ID: {self.temp_data['user_id']}")
+        print("\nReason >")
+        self.renderer.print_prompt()
+        return "unban_user"
+
+    async def handle_unban_user_input(self, user_input):
+        if user_input.lower() == 'b':
+            self.temp_data.clear()
+            return "moderation_menu"
+        if user_input == '0':
+            return "exit"
+        if "user_id" not in self.temp_data:
+            self.temp_data["user_id"] = user_input.strip()
+            return "unban_user"
+        if "awaiting_confirmation" in self.temp_data:
+            if user_input.strip().upper() == 'Y':
+                success, message = await self.moderation_ops.unban_user(
+                    self.temp_data["user_id"], self.temp_data["reason"])
+                if success:
+                    self._log_case("Unban", self.temp_data["user_id"],
+                                   self.temp_data["reason"])
+                    self.renderer.print_success(message)
+                else:
+                    self.renderer.print_error(message)
+                self.temp_data.clear()
+                return "moderation_menu"
+            self.renderer.print_info("Operation cancelled.")
+            self.temp_data.clear()
+            return "moderation_menu"
+        self.temp_data["reason"] = user_input.strip() or "No reason given"
+        self.temp_data["awaiting_confirmation"] = True
+        return "unban_user"
+
+    # -- purge ------------------------------------------------------------
+    async def show_purge_messages(self):
+        self.renderer.clear_screen()
+        self.renderer.print_header()
+        self.renderer.print_section_title("PURGE MESSAGES")
+        channels = self._text_channels()
+        if "channel_index" not in self.temp_data:
+            if not channels:
+                self.renderer.print_error("No text channels found.")
+                return "purge_messages"
+            for i, ch in enumerate(channels, 1):
+                print(f"[{i}] #{ch.name}")
+            print("\nSelect channel >")
+            self.renderer.print_prompt()
+            return "purge_messages"
+        if "amount" not in self.temp_data:
+            print(f"Channel: #{channels[self.temp_data['channel_index']].name}")
+            print("\nHow many messages to delete (1-100) >")
+            self.renderer.print_prompt()
+            return "purge_messages"
+        print(f"Channel: #{channels[self.temp_data['channel_index']].name}")
+        print(f"Amount: {self.temp_data['amount']}")
+        print("\nConfirm purge? [Y/N]")
+        self.renderer.print_prompt()
+        return "purge_messages"
+
+    async def handle_purge_messages_input(self, user_input):
+        if user_input.lower() == 'b':
+            self.temp_data.clear()
+            return "moderation_menu"
+        if user_input == '0':
+            return "exit"
+        channels = self._text_channels()
+        if "channel_index" not in self.temp_data:
+            try:
+                idx = int(user_input.strip()) - 1
+                if not 0 <= idx < len(channels):
+                    raise ValueError
+            except ValueError:
+                self.renderer.print_error("Invalid channel selection.")
+                return "purge_messages"
+            self.temp_data["channel_index"] = idx
+            return "purge_messages"
+        if "amount" not in self.temp_data:
+            try:
+                amount = int(user_input.strip())
+                if not 1 <= amount <= 100:
+                    raise ValueError
+            except ValueError:
+                self.renderer.print_error("Amount must be between 1 and 100.")
+                return "purge_messages"
+            self.temp_data["amount"] = amount
+            return "purge_messages"
+        if user_input.strip().upper() == 'Y':
+            channel = channels[self.temp_data["channel_index"]]
+            deleted, error = await self.server_ops.purge_messages(
+                channel, self.temp_data["amount"])
+            if error:
+                self.renderer.print_error(error)
+            else:
+                self._log_case("Purge", 0, f"Purged {deleted} messages in #{channel.name}")
+                self.renderer.print_success(f"Deleted {deleted} message(s) in #{channel.name}.")
+        else:
+            self.renderer.print_info("Operation cancelled.")
+        self.temp_data.clear()
+        return "moderation_menu"
+
+    # -- slowmode ---------------------------------------------------------
+    async def show_slowmode(self):
+        self.renderer.clear_screen()
+        self.renderer.print_header()
+        self.renderer.print_section_title("SLOWMODE")
+        channels = self._text_channels()
+        if "channel_index" not in self.temp_data:
+            if not channels:
+                self.renderer.print_error("No text channels found.")
+                return "slowmode"
+            for i, ch in enumerate(channels, 1):
+                current = getattr(ch, "slowmode_delay", 0)
+                print(f"[{i}] #{ch.name} (current: {current}s)")
+            print("\nSelect channel >")
+            self.renderer.print_prompt()
+            return "slowmode"
+        print(f"Channel: #{channels[self.temp_data['channel_index']].name}")
+        print("\nSlowmode delay in seconds (0 = off, max 21600) >")
+        self.renderer.print_prompt()
+        return "slowmode"
+
+    async def handle_slowmode_input(self, user_input):
+        if user_input.lower() == 'b':
+            self.temp_data.clear()
+            return "moderation_menu"
+        if user_input == '0':
+            return "exit"
+        channels = self._text_channels()
+        if "channel_index" not in self.temp_data:
+            try:
+                idx = int(user_input.strip()) - 1
+                if not 0 <= idx < len(channels):
+                    raise ValueError
+            except ValueError:
+                self.renderer.print_error("Invalid channel selection.")
+                return "slowmode"
+            self.temp_data["channel_index"] = idx
+            return "slowmode"
+        try:
+            seconds = int(user_input.strip())
+        except ValueError:
+            self.renderer.print_error("Enter a number of seconds.")
+            return "slowmode"
+        channel = channels[self.temp_data["channel_index"]]
+        ok, message = await self.server_ops.set_slowmode(channel, seconds)
+        if ok:
+            self._log_case("Slowmode", 0, message)
+            self.renderer.print_success(message)
+        else:
+            self.renderer.print_error(message)
+        self.temp_data.clear()
+        return "moderation_menu"
+
+    # -- lockdown ---------------------------------------------------------
+    async def show_lockdown_menu(self):
+        self.renderer.clear_screen()
+        self.renderer.print_header()
+        self.renderer.print_section_title("LOCKDOWN / UNLOCK")
+        channels = self._text_channels()
+        if "channel_index" not in self.temp_data:
+            if not channels:
+                self.renderer.print_error("No text channels found.")
+                return "lockdown_menu"
+            for i, ch in enumerate(channels, 1):
+                print(f"[{i}] #{ch.name}")
+            print("\nSelect channel >")
+            self.renderer.print_prompt()
+            return "lockdown_menu"
+        print(f"Channel: #{channels[self.temp_data['channel_index']].name}")
+        print("\n[1] Lock channel   [2] Unlock channel")
+        print("\nSelect >")
+        self.renderer.print_prompt()
+        return "lockdown_menu"
+
+    async def handle_lockdown_menu_input(self, user_input):
+        if user_input.lower() == 'b':
+            self.temp_data.clear()
+            return "moderation_menu"
+        if user_input == '0':
+            return "exit"
+        channels = self._text_channels()
+        if "channel_index" not in self.temp_data:
+            try:
+                idx = int(user_input.strip()) - 1
+                if not 0 <= idx < len(channels):
+                    raise ValueError
+            except ValueError:
+                self.renderer.print_error("Invalid channel selection.")
+                return "lockdown_menu"
+            self.temp_data["channel_index"] = idx
+            return "lockdown_menu"
+        if user_input.strip() not in ("1", "2"):
+            self.renderer.print_error("Enter 1 to lock or 2 to unlock.")
+            return "lockdown_menu"
+        locked = user_input.strip() == "1"
+        channel = channels[self.temp_data["channel_index"]]
+        ok, message = await self.server_ops.set_lockdown(channel, locked)
+        if ok:
+            self._log_case("Lockdown" if locked else "Unlock", 0, message)
+            self.renderer.print_success(message)
+        else:
+            self.renderer.print_error(message)
+        self.temp_data.clear()
+        return "moderation_menu"
+
+    # -- automod status / config view -------------------------------------
+    def show_automod_menu(self):
+        self.renderer.clear_screen()
+        self.renderer.print_header()
+        self.renderer.print_section_title("AUTOMOD STATUS")
+        cfg = _load_automod_config(self.bot)
+        print(f"Enabled       : {cfg.get('enabled')}")
+        print(f"Spam          : {cfg['spam']['messages']} msgs / "
+              f"{cfg['spam']['window_seconds']}s -> {cfg['spam']['action']}")
+        print(f"Invite filter : {cfg['invite_filter']['enabled']} "
+              f"-> {cfg['invite_filter']['action']}")
+        print(f"Bad words     : {cfg['bad_words']['enabled']} "
+              f"({len(cfg['bad_words']['words'])} words) -> {cfg['bad_words']['action']}")
+        print(f"Caps          : {cfg['caps']['enabled']} "
+              f"(min {cfg['caps']['min_length']} chars, {int(cfg['caps']['ratio'] * 100)}%)")
+        print(f"Mass mention  : {cfg['mass_mention']['enabled']} "
+              f"(>{cfg['mass_mention']['max_mentions']}) -> {cfg['mass_mention']['action']}")
+        print(f"Link filter   : {cfg['link_filter']['enabled']} "
+              f"-> {cfg['link_filter']['action']}")
+        raid = cfg.get("raid", {})
+        print(f"Raid protect  : {raid.get('enabled')} "
+              f"({raid.get('join_threshold')} joins / {raid.get('window_seconds')}s, "
+              f"min age {raid.get('min_account_age_days')}d, "
+              f"auto-lockdown: {raid.get('auto_lockdown')})")
+        print(f"Warn limit    : {self._warn_limit()} warns -> 60-min auto-timeout")
+        print()
+        print("Edit config/automod.json to change rules, then restart the bot.")
+        print()
+        print("[B] Back")
+        print("[0] Exit\n")
+        self.renderer.print_prompt()
+        return "automod_menu"
+
+    async def handle_automod_menu_input(self, user_input):
+        if user_input.lower() == 'b':
+            self.temp_data.clear()
+            return "server_menu"
+        if user_input == '0':
+            return "exit"
+        self.renderer.print_info("Press B to go back.")
+        return "automod_menu"
+
+    # -- view modlog -------------------------------------------------------
+    def show_view_modlog(self):
+        self.renderer.clear_screen()
+        self.renderer.print_header()
+        self.renderer.print_section_title("MODLOG — RECENT CASES")
+        store = self._case_store()
+        if store is None:
+            self.renderer.print_error("Case store is not available (bot not started).")
+        else:
+            cases = store.recent_cases(self.selected_guild.id, 10)
+            if not cases:
+                print("\nNo moderation cases recorded yet.")
+            else:
+                print()
+                for c in cases:
+                    print(f"#{c['case_number']} {c['action']} — user {c['user_id']} "
+                          f"({c['reason'][:60]})")
+        print("\n[B] Back")
+        self.renderer.print_prompt()
+        return "view_modlog"
+
+    async def handle_view_modlog_input(self, user_input):
+        if user_input == '0':
+            return "exit"
+        return "moderation_menu"
+
+    # -- server info -------------------------------------------------------
+    def show_server_info(self):
+        self.renderer.clear_screen()
+        guild = self.selected_guild
+        self.renderer.print_server_header(guild.name.upper())
+        self.renderer.print_server_info(
+            guild.member_count,
+            len(guild.channels),
+            len(guild.roles),
+        )
+        print(f"ID    : {guild.id}")
+        print(f"Owner : {guild.owner}")
+        print(f"Created: {getattr(guild, 'created_at', '?')}")
+        print()
+        print("[B] Back")
+        print("[0] Exit\n")
+        self.renderer.print_prompt()
+        return "server_info"
+
+    async def handle_server_info_input(self, user_input):
+        if user_input.lower() == 'b':
+            return "server_menu"
+        if user_input == '0':
+            return "exit"
+        return "server_menu"
