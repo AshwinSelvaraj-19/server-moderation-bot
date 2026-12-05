@@ -1,11 +1,11 @@
 ---
 name: Feature request
-about: Suggest an idea for PhoenixGuard
+about: Suggest an idea for Heaven Moderation System
 title: "[FEATURE] "
 labels: enhancement
 ---
 
-## What should PhoenixGuard do?
+## What should Heaven Moderation System do?
 
 ## Why is it useful?
 <!-- Which moderation problem does this solve? -->

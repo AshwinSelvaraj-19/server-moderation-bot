@@ -1,6 +1,6 @@
-# Contributing to PhoenixGuard
+# Contributing to Heaven Moderation System
 
-Thanks for helping make PhoenixGuard better! Contributions are welcome — bug fixes, new moderation features, docs, and tests.
+Thanks for helping make Heaven Moderation System better! Contributions are welcome — bug fixes, new moderation features, docs, and tests.
 
 ## How to contribute
 

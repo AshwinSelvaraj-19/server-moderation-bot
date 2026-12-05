@@ -2,7 +2,7 @@
 .env
 *.env
 
-# PhoenixGuard runtime data (SQLite warns + modlog cases)
+# Heaven Moderation System runtime data (SQLite warns + modlog cases)
 data/
 
 # Python

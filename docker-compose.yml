@@ -1,7 +1,7 @@
 services:
-  phoenixguard:
+  heaven-moderation:
     build: .
-    container_name: phoenixguard
+    container_name: heaven-moderation
     restart: unless-stopped
     # Put your real token in a .env file next to this compose file.
     # Never commit that .env file.

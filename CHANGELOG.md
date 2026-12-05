@@ -1,6 +1,31 @@
 # Changelog
 
-All notable changes to PhoenixGuard are documented here.
+All notable changes to Heaven Moderation System are documented here.
+
+## [2.1.0] — 2026-12-06
+
+Advanced moderation. The bot is renamed to **Heaven Moderation System** in this release (see Renamed below) — the GitHub repo slug stays `server-moderation-bot`.
+
+### Added
+- **Strike escalation ladder** (`bot/warns.py`): warns now climb a ladder instead of a single warn-limit timeout — 1st strike warn only, 2nd timeout 10 min, 3rd timeout 1 hour, 4th kick, 5th ban (further strikes repeat the ban). Configurable per server; `/escalation` shows a member's strikes and the next step.
+- **Tempban / softban / quarantine** (`bot/timers.py`, `operations/moderation.py`): `/tempban` with a persisted expiry (auto-unban fires on startup even if the bot was offline), `/softban` (ban + immediate unban, 7 days of messages wiped), `/quarantine` / `/unquarantine` with the member's original roles saved in SQLite and restored exactly.
+- **Anti-nuke** (`bot/antinuke.py` + cog): per-actor destructive-event detection (channel deletes/creates, bans, kicks, role deletes, member removals) in a 30s window; on trip it alerts the modlog and locks all text channels. Never bans, never strips roles, never trips on the server owner.
+- **Server logging** (`bot/cogs/logging.py`): message deletes/edits, member joins/leaves, nickname changes — all to the modlog channel as embeds, each toggleable per server. Message content is never written to SQLite.
+- **Advanced AutoMod detectors** (`bot/automod.py`): scam/phishing domains, URL shorteners, Zalgo text, emoji spam, duplicate messages — all pure functions with tests; new sections in `config/automod.json`.
+- **Per-guild settings** (`bot/guild_settings.py` + `/settings`): modlog channel, escalation ladder, anti-nuke thresholds, log toggles, quarantine role, and AutoMod overrides stored in SQLite per server, falling back to `config/automod.json` / `.env` defaults.
+- **Case management**: `/case <number>` views one case; `/reason <number> <new reason>` edits its stored reason (Moderate Members only).
+- **New slash commands** (27 total): `/tempban`, `/softban`, `/quarantine`, `/unquarantine`, `/escalation`, `/case`, `/reason`, `/settings`.
+- **Terminal menus**: Tempban, Quarantine/Unquarantine, View Case, and a Settings view.
+- **Tests**: escalation ladder, timers + quarantine role restore (mocks), anti-nuke detector, advanced AutoMod, guild settings, cases — 97 pytest tests pass (45 in v2).
+
+### Changed
+- `/warn` and AutoMod warns now apply the strike ladder instead of a fixed 60-minute auto-timeout at `WARN_LIMIT` (the env var remains as a legacy fallback).
+- The modlog channel now resolves per guild (guild settings first, `.env` fallback).
+- AutoMod rules are now file config + per-guild overrides merged at runtime.
+- SQLite database file renamed to `heaven_moderation.db` (see Renamed below).
+
+### Renamed
+- PhoenixGuard → **Heaven Moderation System** everywhere user-facing and in code (class `HeavenModerationBot`, logger `HeavenModeration`, database `heaven_moderation.db`). The repo slug, GitHub URLs, the `bot/` package, and the Heaven Society invite link are unchanged. CHANGELOG entries for v1/v2 below still say PhoenixGuard — that was the name at the time.
 
 ## [2.0.0] — 2026-12-06
 

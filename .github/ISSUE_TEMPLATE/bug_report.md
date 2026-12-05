@@ -1,6 +1,6 @@
 ---
 name: Bug report
-about: Something in PhoenixGuard isn't working
+about: Something in Heaven Moderation System isn't working
 title: "[BUG] "
 labels: bug
 ---
@@ -16,7 +16,7 @@ labels: bug
 ## What did you expect to happen?
 
 ## Environment
-- PhoenixGuard version: <!-- e.g. v2.0.0 -->
+- Heaven Moderation System version: <!-- e.g. v2.0.0 -->
 - Python version: <!-- e.g. 3.12 -->
 - How you run it: <!-- python main.py / Docker / Render / Railway -->
 - Discord intents enabled: <!-- Server Members / Message Content -->
